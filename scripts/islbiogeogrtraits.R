@@ -4,23 +4,66 @@
 ## globalecologyflinders.com
 ## July 2025
 
+library(boot)
+library(colorBlindness)
+library(cowplot)
 library(dismo)
 library(dplyr)
 library(galah)
 library(gawdis)
 library(gbm)
+library(ggforce)
 library(ggplot2)
+library(ggpubr)
 library(gridExtra)
+library(hypervolume)
 library(mFD)
 library(readxl)
+library(reshape2)
 library(sf)
 library(terra)
+library(tibble)
+library(tidyr)
+
+# functions
+AICc <- function(...) {
+  models <- list(...)
+  num.mod <- length(models)
+  AICcs <- numeric(num.mod)
+  ns <- numeric(num.mod)
+  ks <- numeric(num.mod)
+  AICc.vec <- rep(0,num.mod)
+  for (i in 1:num.mod) {
+    if (length(models[[i]]$df.residual) == 0) n <- models[[i]]$dims$N else n <- length(models[[i]]$residuals)
+    if (length(models[[i]]$df.residual) == 0) k <- sum(models[[i]]$dims$ncol) else k <- (length(models[[i]]$coeff))+1
+    AICcs[i] <- (-2*logLik(models[[i]])) + ((2*k*n)/(n-k-1))
+    ns[i] <- n
+    ks[i] <- k
+    AICc.vec[i] <- AICcs[i]
+  }
+  return(AICc.vec)
+}
+
+delta.AIC <- function(x) x - min(x) ## where x is a vector of AIC
+weight.AIC <- function(x) (exp(-0.5*x))/sum(exp(-0.5*x)) ## Where x is a vector of dAIC
+ch.dev <- function(x) ((( as.numeric(x$null.deviance) - as.numeric(x$deviance) )/ as.numeric(x$null.deviance))*100) ## % change in deviance, where x is glm object
+
+linreg.ER <- function(x,y) { # where x and y are vectors of the same length; calls AICc, delta.AIC, weight.AIC functions
+  fit.full <- lm(y ~ x); fit.null <- lm(y ~ 1)
+  AIC.vec <- c(AICc(fit.full),AICc(fit.null))
+  dAIC.vec <- delta.AIC(AIC.vec); wAIC.vec <- weight.AIC(dAIC.vec)
+  ER <- wAIC.vec[1]/wAIC.vec[2]
+  r.sq.adj <- as.numeric(summary(fit.full)[9])
+  return(c(ER,r.sq.adj))
+}
+
 
 ############################
 ## all Australian islands
 ############################
 
 ## important all island data
+setwd("~/Documents/Papers/Biogeography/Aus Isl traits/data")
 ausisldat <- read.csv("ausIslDist2mainlAlbers.csv", header=TRUE)
 head(ausisldat)
 dim(ausisldat)
@@ -30,6 +73,7 @@ hist(log10(ausisldat$area), xlab="log10(island area)", ylab="frequency", main=""
 hist(log10(ausisldat$distance), xlab="log10(distance to mainland)", ylab="frequency", main="") # distance in metres
 
 ## plot spatial data
+setwd("~/Documents/Papers/Biogeography/Aus Isl traits/gis")
 # AUS islands
 ausisles <- vect("ausislands.shp")
 ausisles
@@ -42,6 +86,7 @@ plot(mainl, col="tan", alpha=0.5, border=NULL, lwd=0.5, add=TRUE)
 
 ## import corrected island data (removing Tasmania, its islands, islands in Torres Strait closer to PNG,
 ## some islands off Timor, and a few south of Kangaroo Island) — remove 'stepping stone' effect where possible
+setwd("~/Documents/Papers/Biogeography/Aus Isl traits/out")
 ausisldatcorr <- read.csv("d2ausislandscorr.csv", header=TRUE)
 head(ausisldatcorr)
 dim(ausisldatcorr)
@@ -58,6 +103,7 @@ hist(log10(ausisldatcorr$distance/1000), xlab="log10 distance to mainland (km))"
 sort(ausisldatcorr$distance/1000, decreasing=TRUE)[1:10] # area in km2
 
 ## AUS islands corrected as above
+setwd("~/Documents/Papers/Biogeography/Aus Isl traits/gis")
 ausislescorr <- vect("ausislandsAlbersGeom_corrected.shp")
 ausislescorr
 plot(ausislescorr, col="red", border=NULL, lwd=0.5)
@@ -136,11 +182,10 @@ sf_ausbbox_polygon4 <- st_as_sfc(sf_ausbbox4)
 sf_ausbbox_df4 <- st_sf(geometry = sf_ausbbox_polygon4)
 print(sf_ausbbox_df4)
 
-# **********************************************************************************************
-# **** get ALA data (can skip this entire section to line 525 to avoid pre-processing steps) ***
-# **********************************************************************************************
+
+# get ALA data
 # set configuration
-galah_config(email = "YOUREMAIL@SERVER.AU")
+galah_config(email = "cjabradshaw@gmail.com")
 galah_config(caching = TRUE)
 show_all(reasons)
 galah_config(download_reason_id = 4)
@@ -155,6 +200,7 @@ ausmamala.dat1 <- galah_call(method = "data",
 head(ausmamala.dat)
 
 # save to RDS
+setwd("~/Documents/Papers/Biogeography/Aus Isl traits/rds")
 saveRDS(ausmamala.dat1, file = "ausmamala1.rds")
 
 # **********************************************
@@ -171,6 +217,7 @@ ausavala1.dat <- galah_call(method = "data",
   atlas_occurrences()
 head(ausavala1.dat)
 
+setwd("~/Documents/Papers/Biogeography/Aus Isl traits/rds")
 saveRDS(ausavala1.dat, file = "ausavala1.rds")
 
 ausavala2.dat <- galah_call(method = "data",
@@ -180,6 +227,7 @@ ausavala2.dat <- galah_call(method = "data",
   atlas_occurrences()
 head(ausavala2.dat)
 
+setwd("~/Documents/Papers/Biogeography/Aus Isl traits/rds")
 saveRDS(ausavala2.dat, file = "ausavala2.rds")
 
 ausavala3.dat <- galah_call(method = "data",
@@ -188,6 +236,7 @@ ausavala3.dat <- galah_call(method = "data",
   geolocate(sf_ausbbox_polygon3, type = "bbox") |>
   atlas_occurrences()
 
+setwd("~/Documents/Papers/Biogeography/Aus Isl traits/rds")
 saveRDS(ausavala3.dat, file = "ausavala3.rds")
 
 ausavala4.dat <- galah_call(method = "data",
@@ -196,10 +245,12 @@ ausavala4.dat <- galah_call(method = "data",
   geolocate(sf_ausbbox_polygon4, type = "bbox") |>
   atlas_occurrences()
 
+setwd("~/Documents/Papers/Biogeography/Aus Isl traits/rds")
 saveRDS(ausavala4.dat, file = "ausavala4.rds")
 
 # **********************************************
 # skip step above for data downloaded 09.07.2025
+setwd("~/Documents/Papers/Biogeography/Aus Isl traits/rds")
 ausavala1.dat <- readRDS("ausavala1.rds")
 ausavala2.dat <- readRDS("ausavala2.rds")
 ausavala3.dat <- readRDS("ausavala3.rds")
@@ -219,10 +270,12 @@ ausreptala.dat <- galah_call(method = "data",
   atlas_occurrences()
 head(ausreptala.dat)
 
+setwd("~/Documents/Papers/Biogeography/Aus Isl traits/rds")
 saveRDS(ausreptala.dat, file = "ausreptala.rds")
 
 # **********************************************
 # skip step above for data downloaded 09.07.2025
+setwd("~/Documents/Papers/Biogeography/Aus Isl traits/rds")
 ausreptala.dat <- readRDS("ausreptala.rds")
 # **********************************************
 
@@ -235,10 +288,12 @@ ausamphala.dat <- galah_call(method = "data",
   atlas_occurrences()
 head(ausamphala.dat)
 
+setwd("~/Documents/Papers/Biogeography/Aus Isl traits/rds")
 saveRDS(ausamphala.dat, file = "ausamphala.rds")
 
 # **********************************************
 # skip step above for data downloaded 09.07.2025
+setwd("~/Documents/Papers/Biogeography/Aus Isl traits/rds")
 ausamphala.dat <- readRDS("ausamphala.rds")
 # **********************************************
 
@@ -479,7 +534,6 @@ rm(ausamphala.dat2, ausamphala.dat3, ausamphala.dat4, ausamphala.dat5,
 
 # convert to terra vector point object
 ausmamala.vect <- terra::vect(ausmamala.dat10, geom=c("decimalLongitude", "decimalLatitude"), crs="epsg:4326")
-
 # keep only 'recordID', 'scientificName', 'eventDate' columns
 ausmamala.vect2 <- ausmamala.vect[, -c(3,5,6)]
 ausmamala.vect2
@@ -509,6 +563,7 @@ plot(mainl, col="tan", alpha=0.5, border=NULL, lwd=0.5, add=TRUE)
 
 # save vectors to .rds files
 # save rasters to RDS
+setwd("~/Documents/Papers/Biogeography/Aus Isl traits/rds")
 saveRDS(ausmamala.vect2, file = "ausmamalavect2.rds")
 saveRDS(ausavala.vect2, file = "ausavalavect2.rds")
 saveRDS(ausreptala.vect2, file = "ausreptalavect2.rds")
@@ -516,6 +571,7 @@ saveRDS(ausamphala.vect2, file = "ausreptalavect2.rds")
 saveRDS(ausislescorr, file = "ausislescorr.rds")
 
 # write to shapefiles for faster processing in QGIS
+setwd("~/Documents/Papers/Biogeography/Aus Isl traits/gis")
 writeVector(ausmamala.vect2, filename = "ausmamala.shp", overwrite = TRUE)# export to shapefile
 writeVector(ausavala.vect2, filename = "ausavala.shp", overwrite = TRUE)# export to shapefile
 writeVector(ausreptala.vect2, filename = "ausreptala.shp", overwrite = TRUE)# export to shapefile
@@ -523,6 +579,7 @@ writeVector(ausamphala.vect2, filename = "ausamphala.shp", overwrite = TRUE)# ex
 
 #***************************************
 ## re-read shapefiles for new session
+setwd("~/Documents/Papers/Biogeography/Aus Isl traits/gis")
 ausmamala.vect2 <- vect("ausmamala.shp")
 ausavala.vect2 <- vect("ausavala.shp")
 ausreptala.vect2 <- vect("ausreptala.shp")
@@ -531,6 +588,7 @@ ausamphala.vect2 <- vect("ausamphala.shp")
 
 
 # once processed in QGIS, import intersected shapefiles
+setwd("~/Documents/Papers/Biogeography/Aus Isl traits/gis")
 ausisles.mamala <- vect("ausislmamala.shp")
 ausisles.avala <- vect("ausislavala.shp")
 ausisles.reptala <- vect("ausislreptala.shp")
@@ -871,6 +929,13 @@ ausisles.mamala.df6 <- ausisles.mamala.df5 %>%
 
 # check species
 table(ausisles.mamala.df6$scientific)
+mamspp <- table(ausisles.mamala.df6$scientific)
+mamspp
+mamspp.names <- attr(mamspp, "names")
+mamspp.names
+length(mamspp.names)
+
+
 
 head(ausisles.mamala.df6)
 ausisles.mamala.spp <- ausisles.mamala.df6[,c("scientific", "FID")]
@@ -882,6 +947,8 @@ ausisles.mamala.spp.unique.tab
 head(ausisles.mamala.spp.unique.tab)
 colnames(ausisles.mamala.spp.unique.tab) <- c("FID", "mamSR")
 head(ausisles.mamala.spp.unique.tab)
+dim(ausisles.mamala.spp.unique.tab)
+
 
 # Aves
 ausisles.avala.df <- as.data.frame(ausisles.avala)
@@ -2122,6 +2189,7 @@ avspp <- table(avala.dat5$scientific)
 avspp
 avspp.names <- attr(avspp, "names")
 avspp.names
+length(avspp.names)
 
 ausisles.avala.df <- as.data.frame(avala.dat5)
 head(ausisles.avala.df)
@@ -2134,6 +2202,7 @@ ausisles.avala.spp.unique.tab
 head(ausisles.avala.spp.unique.tab)
 colnames(ausisles.avala.spp.unique.tab) <- c("FID", "avSR")
 head(ausisles.avala.spp.unique.tab)
+dim(ausisles.avala.spp.unique.tab)
 
 
 
@@ -2451,14 +2520,22 @@ reptala.dat4 <- reptala.dat3[!(reptala.dat3$scientific %in% c("Acritoscincus",
                                                                   "Varanus",
                                                                   "Vermicella")),]
 
-repspp <- table(reptala.dat4$scientific)
+## remove marine turtles
+reptala.dat5 <- reptala.dat4[!(reptala.dat4$scientific %in% c("Chelonia mydas",
+                                                              "Lepidochelys olivacea",
+                                                              "Natator depressus",
+                                                              "Eretmochelys imbricata",
+                                                              "Dermochelys coriacea",
+                                                              "Caretta caretta")),]
+
+repspp <- table(reptala.dat5$scientific)
 repspp
 repspp.names <- attr(repspp, "names")
 repspp.names
 length(repspp.names)
 repspp.names
 
-ausisles.reptala.df <- as.data.frame(reptala.dat4)
+ausisles.reptala.df <- as.data.frame(reptala.dat5)
 head(ausisles.reptala.df)
 ausisles.reptala.spp <- ausisles.reptala.df[,c("scientific", "FID")]
 head(ausisles.reptala.spp)
@@ -2469,7 +2546,7 @@ ausisles.reptala.spp.unique.tab
 head(ausisles.reptala.spp.unique.tab)
 colnames(ausisles.reptala.spp.unique.tab) <- c("FID", "reptSR")
 head(ausisles.reptala.spp.unique.tab)
-
+dim(ausisles.reptala.spp.unique.tab)
 
 ## amphibians
 ausisles.amphala.df <- as.data.frame(ausisles.amphala)
@@ -2527,7 +2604,7 @@ ausisles.amphala.spp.unique.tab
 head(ausisles.amphala.spp.unique.tab)
 colnames(ausisles.amphala.spp.unique.tab) <- c("FID", "amphSR")
 head(ausisles.amphala.spp.unique.tab)
-
+dim(ausisles.amphala.spp.unique.tab)
 
 
 
@@ -2567,6 +2644,8 @@ dim(reptausisl3spp)
 median(reptausislnoZero$area_2/1e6, na.rm=T)
 mad(reptausislnoZero$area_2/1e6, na.rm=T, constant=0.5)
 sd(reptausislnoZero$area_2/1e6, na.rm=T)/sqrt(dim(reptausislnoZero)[1])
+
+median(reptausislnoZero$distance/1000, na.rm=T)
 
 amphausisl <- merge(ausisldatcorr, ausisles.amphala.spp.unique.tab, by="FID", all.x=TRUE)
 head(amphausisl)
@@ -2696,6 +2775,10 @@ reptausislnoZero$ldistance <- log10(reptausislnoZero$distance/1000)
 reptausislnoZero$lreptSR <- log10(reptausislnoZero$reptSR)
 head(reptausislnoZero)
 
+## export
+write.csv(reptausislnoZero, "reptausislnoZero.csv", row.names=F)
+
+
 reptausislSARlinfit <- lm(lreptSR ~ larea, data=reptausislnoZero)
 summary(reptausislSARlinfit)
 reptausislSARlinfit.slope <- reptausislSARlinfit$coefficients[2]
@@ -2706,6 +2789,7 @@ reptausislSARlinfit.slope.se
 reptausislSARlinfit.intercept
 10^reptausislSARlinfit.intercept
 reptausislSARlinfit.intercept.se <- summary(reptausislSARlinfit)$coefficients[3]
+
 
 
 
@@ -2755,17 +2839,72 @@ amphausislSARlinfit.intercept.se <- summary(amphausislSARlinfit)$coefficients[3]
 
 
 ## boosted regression tree to test relative influence of area and distance to mainland
+# import coordinates of island centroids
+setwd("~/Documents/Papers/Biogeography/Aus Isl traits/out")
+islcentroids <- read.csv("ausislcorrlatloncrds.csv", header=T, stringsAsFactors=F)
+hist(islcentroids$lat, breaks=100, main="", xlab="latitude")
+
+# merge with islcentroids to examine latitudinal trends in SR/taxon
+ausIslalaNoZero.NoDupsLL <- merge(ausislalaNoZero.NoDups, islcentroids, by="FID", all.x=F)
+head(ausIslalaNoZero.NoDupsLL)
+setwd("~/Documents/Papers/Biogeography/Aus Isl traits/out")
+write.csv(ausIslalaNoZero.NoDupsLL, "ausIslalaNoZeroNoDupsLL.csv")
+
+# birds
+birdSRlat.dat <- na.omit(data.frame(lat=ausIslalaNoZero.NoDupsLL$lat, lSR=log10(ausIslalaNoZero.NoDupsLL$avSR)))
+birdSRlat.dat <- birdSRlat.dat[is.finite(birdSRlat.dat$lSR),]
+birdSRlat.fit <- lm(lSR ~ lat, data=birdSRlat.dat)
+summary(birdSRlat.fit)
+plot(birdSRlat.dat$lat, birdSRlat.dat$lSR, data=birdSRlat.dat, cex=0.7, col="pink",
+     pch=19, ylab="log10 SR", xlab="latitude")
+abline(birdSRlat.fit, lty=2, lwd=3, col="red")
+
+# reptiles
+reptSRlat.dat <- na.omit(data.frame(lat=ausIslalaNoZero.NoDupsLL$lat, lSR=log10(ausIslalaNoZero.NoDupsLL$reptSR)))
+reptSRlat.dat <- reptSRlat.dat[is.finite(reptSRlat.dat$lSR),]
+reptSRlat.fit <- lm(lSR ~ lat, data=reptSRlat.dat)
+summary(reptSRlat.fit)
+plot(reptSRlat.dat$lat, reptSRlat.dat$lSR, data=reptSRlat.dat, cex=0.7, col="lightgreen",
+     pch=19, ylab="log10 SR", xlab="latitude")
+abline(reptSRlat.fit, lty=2, lwd=3, col="green")
+
+# mammals
+mamaSRlat.dat <- na.omit(data.frame(lat=ausIslalaNoZero.NoDupsLL$lat, lSR=log10(ausIslalaNoZero.NoDupsLL$mamSR)))
+mamaSRlat.dat <- mamaSRlat.dat[is.finite(mamaSRlat.dat$lSR),]
+mamaSRlat.fit <- lm(lSR ~ lat, data=mamaSRlat.dat)
+summary(mamaSRlat.fit)
+plot(mamaSRlat.dat$lat, mamaSRlat.dat$lSR, data=mamaSRlat.dat, cex=0.7, col="lightblue",
+     pch=19, ylab="log10 SR", xlab="latitude")
+abline(mamaSRlat.fit, lty=2, lwd=3, col="blue")
+
+# amphibians
+amphSRlat.dat <- na.omit(data.frame(lat=ausIslalaNoZero.NoDupsLL$lat, lSR=log10(ausIslalaNoZero.NoDupsLL$amphSR)))
+amphSRlat.dat <- amphSRlat.dat[is.finite(amphSRlat.dat$lSR),]
+amphSRlat.fit <- lm(lSR ~ lat, data=amphSRlat.dat)
+summary(amphSRlat.fit)
+plot(amphSRlat.dat$lat, amphSRlat.dat$lSR, data=amphSRlat.dat, cex=0.7, col="tan",
+     pch=19, ylab="log10 SR", xlab="latitude")
+abline(amphSRlat.fit, lty=2, lwd=3, col="brown")
+
+
+
+
 # Mammalia
+# merge with centroids data
 head(mamausislnoZero)
+mamausislnoZero.centrcrds <- merge(mamausislnoZero, islcentroids, by="FID", all.x=TRUE)
+head(mamausislnoZero.centrcrds)
+
 mamausislnoZero$ldistance <- log10(mamausislnoZero$distance/1000)
 mamausislnoZero$larea <- log10(mamausislnoZero$area_2/1e6)
 head(mamausislnoZero)
 
 which(colnames(mamausislnoZero)=="larea")
 which(colnames(mamausislnoZero)=="ldistance")
+which(colnames(mamausislnoZero.centrcrds)=="lat") # no real effect for mammals, so ignore
 which(colnames(mamausislnoZero)=="lmamSR")
 
-ausmamIB.brt <- gbm.step(mamausislnoZero, gbm.x = attr(mamausislnoZero, "names")[c(12:13)],
+ausmamIB.brt <- gbm.step(mamausislnoZero, gbm.x = attr(mamausislnoZero, "names")[c(12,13)],
                          gbm.y = attr(mamausislnoZero, "names")[11], family="gaussian", max.trees=100000,
                          tolerance = 0.0002, learning.rate = 0.0005, bag.fraction=0.75,
                          tree.complexity = 2, silent=F, tolerance.method = "auto")
@@ -2795,12 +2934,15 @@ gbm.plot(ausmamIB.brt, variable.no=1, smooth=T, rug=T, common.scale=T, write.tit
          y.label="log10 mammal species richness", x.label="log10 area (km2)", plot.layout=c(1,1))
 gbm.plot(ausmamIB.brt, variable.no=2, smooth=T, rug=T, common.scale=T, write.title=F, show.contrib=T,
          y.label="log10 mammal species richness", x.label="log10 distance to mainland (km)", plot.layout=c(1,1))
+#gbm.plot(ausmamIB.brt, variable.no=3, smooth=T, rug=T, common.scale=T, write.title=F, show.contrib=T,
+#         y.label="log10 mammal species richness", x.label="latitude", plot.layout=c(1,1))
 
 ## export partial dependency values
 mam.brt.partial.deps <- list()
 mam.pred.names <- ausmamIB.brt$var.names
 eq.sp.pts <- 100
 
+setwd("~/Documents/Papers/Biogeography/Aus Isl traits/out")
 for(i in seq_along(mam.pred.names)) {
   # Use gbm.plot to get partial dependency values
   # Set plot.layout = c(1,1) to prevent automatic plotting
@@ -2811,6 +2953,9 @@ for(i in seq_along(mam.pred.names)) {
 
 # Aves
 head(avausislnoZero)
+avausislnoZero.centrcrds <- merge(avausislnoZero, islcentroids, by="FID", all.x=TRUE)
+head(avausislnoZero.centrcrds)
+
 avausislnoZero$larea <- log10(avausislnoZero$area_2/1e6)
 avausislnoZero$ldistance <- log10(avausislnoZero$distance/1000)
 avausislnoZero$lavSR <- log10(avausislnoZero$avSR)
@@ -2818,9 +2963,10 @@ head(avausislnoZero)
 
 which(colnames(avausislnoZero)=="larea")
 which(colnames(avausislnoZero)=="ldistance")
+which(colnames(avausislnoZero.centrcrds)=="lat") # small effect, but no obvious trend; ignore
 which(colnames(avausislnoZero)=="lavSR")
 
-ausavIB.brt <- gbm.step(avausislnoZero, gbm.x = attr(avausislnoZero, "names")[c(11:12)],
+ausavIB.brt <- gbm.step(avausislnoZero, gbm.x = attr(avausislnoZero, "names")[c(11,12)],
                         gbm.y = attr(avausislnoZero, "names")[13], family="gaussian", max.trees=100000,
                         tolerance = 0.0002, learning.rate = 0.0005, bag.fraction=0.75,
                         tree.complexity = 2, silent=F, tolerance.method = "auto")
@@ -2851,12 +2997,15 @@ gbm.plot(ausavIB.brt, variable.no=1, smooth=T, rug=T, common.scale=T, write.titl
          y.label="log10 bird species richness", x.label="log10 area (km2)", plot.layout=c(1,1))
 gbm.plot(ausavIB.brt, variable.no=2, smooth=T, rug=T, common.scale=T, write.title=F, show.contrib=T,
          y.label="log10 bird species richness", x.label="log10 distance to mainland (km)", plot.layout=c(1,1))
+#gbm.plot(ausavIB.brt, variable.no=3, smooth=T, rug=T, common.scale=T, write.title=F, show.contrib=T,
+#         y.label="log10 bird species richness", x.label="latitude", plot.layout=c(1,1))
 
 ## export partial dependency values
 av.brt.partial.deps <- list()
 av.pred.names <- ausavIB.brt$var.names
 eq.sp.pts <- 100
 
+setwd("~/Documents/Papers/Biogeography/Aus Isl traits/out")
 for(i in seq_along(av.pred.names)) {
   # Use gbm.plot to get partial dependency values
   # Set plot.layout = c(1,1) to prevent automatic plotting
@@ -2868,6 +3017,9 @@ for(i in seq_along(av.pred.names)) {
 
 # reptiles
 head(reptausislnoZero)
+reptausislnoZero.centrcrds <- merge(reptausislnoZero, islcentroids, by="FID", all.x=TRUE)
+head(reptausislnoZero.centrcrds)
+
 reptausislnoZero$larea <- log10(reptausislnoZero$area_2/1e6)
 reptausislnoZero$ldistance <- log10(reptausislnoZero$distance/1000)
 reptausislnoZero$lreptSR <- log10(reptausislnoZero$reptSR)
@@ -2875,9 +3027,10 @@ head(reptausislnoZero)
 
 which(colnames(reptausislnoZero)=="larea")
 which(colnames(reptausislnoZero)=="ldistance")
+which(colnames(reptausislnoZero.centrcrds)=="lat") # no effect; ignore
 which(colnames(reptausislnoZero)=="lreptSR")
 
-ausreptIB.brt <- gbm.step(reptausislnoZero, gbm.x = attr(reptausislnoZero, "names")[c(11:12)],
+ausreptIB.brt <- gbm.step(reptausislnoZero, gbm.x = attr(reptausislnoZero, "names")[c(11,12)],
                         gbm.y = attr(reptausislnoZero, "names")[13], family="gaussian", max.trees=100000,
                         tolerance = 0.0002, learning.rate = 0.0005, bag.fraction=0.75,
                         tree.complexity = 2, silent=F, tolerance.method = "auto")
@@ -2908,12 +3061,15 @@ gbm.plot(ausreptIB.brt, variable.no=1, smooth=T, rug=T, common.scale=T, write.ti
          y.label="log10 reptile species richness", x.label="log10 area (km2)", plot.layout=c(1,1))
 gbm.plot(ausreptIB.brt, variable.no=2, smooth=T, rug=T, common.scale=T, write.title=F, show.contrib=T,
          y.label="log10 reptile species richness", x.label="log10 distance to mainland (km)", plot.layout=c(1,1))
+#gbm.plot(ausreptIB.brt, variable.no=3, smooth=T, rug=T, common.scale=T, write.title=F, show.contrib=T,
+#         y.label="log10 reptile species richness", x.label="latitude", plot.layout=c(1,1))
 
 ## export partial dependency values
 rept.brt.partial.deps <- list()
 rept.pred.names <- ausreptIB.brt$var.names
 eq.sp.pts <- 100
 
+setwd("~/Documents/Papers/Biogeography/Aus Isl traits/out")
 for(i in seq_along(rept.pred.names)) {
   # Use gbm.plot to get partial dependency values
   # Set plot.layout = c(1,1) to prevent automatic plotting
@@ -2925,6 +3081,9 @@ for(i in seq_along(rept.pred.names)) {
 
 # amphibians
 head(amphausislnoZero)
+amphausislnoZero.centrcrds <- merge(amphausislnoZero, islcentroids, by="FID", all.x=TRUE)
+head(amphausislnoZero.centrcrds)
+
 amphausislnoZero$larea <- log10(amphausislnoZero$area_2/1e6)
 amphausislnoZero$ldistance <- log10(amphausislnoZero$distance/1000)
 amphausislnoZero$lamphSR <- log10(amphausislnoZero$amphSR)
@@ -2932,9 +3091,10 @@ head(amphausislnoZero)
 
 which(colnames(amphausislnoZero)=="larea")
 which(colnames(amphausislnoZero)=="ldistance")
+which(colnames(amphausislnoZero.centrcrds)=="lat") # no effect; ignore
 which(colnames(amphausislnoZero)=="lamphSR")
 
-ausamphIB.brt <- gbm.step(amphausislnoZero, gbm.x = attr(amphausislnoZero, "names")[c(11:12)],
+ausamphIB.brt <- gbm.step(amphausislnoZero, gbm.x = attr(amphausislnoZero, "names")[c(11,12)],
                           gbm.y = attr(amphausislnoZero, "names")[13], family="gaussian", max.trees=100000,
                           tolerance = 0.0002, learning.rate = 0.0001, bag.fraction=0.75,
                           tree.complexity = 2, silent=F, tolerance.method = "auto")
@@ -2965,12 +3125,15 @@ gbm.plot(ausamphIB.brt, variable.no=1, smooth=T, rug=T, common.scale=T, write.ti
          y.label="log10 amphibian species richness", x.label="log10 area (km2)", plot.layout=c(1,1))
 gbm.plot(ausamphIB.brt, variable.no=2, smooth=T, rug=T, common.scale=T, write.title=F, show.contrib=T,
          y.label="log10 amphibian species richness", x.label="log10 distance to mainland (km)", plot.layout=c(1,1))
+#gbm.plot(ausamphIB.brt, variable.no=3, smooth=T, rug=T, common.scale=T, write.title=F, show.contrib=T,
+#         y.label="log10 amphibian species richness", x.label="latitude", plot.layout=c(1,1))
 
 ## export partial dependency values
 amph.brt.partial.deps <- list()
 amph.pred.names <- ausamphIB.brt$var.names
 eq.sp.pts <- 100
 
+setwd("~/Documents/Papers/Biogeography/Aus Isl traits/out")
 for(i in seq_along(amph.pred.names)) {
   # Use gbm.plot to get partial dependency values
   # Set plot.layout = c(1,1) to prevent automatic plotting
@@ -3017,6 +3180,7 @@ ausislalaNoZero.NoDups <- ausislalaNoZero[, !duplicated(as.list(ausislalaNoZero)
 head(ausislalaNoZero.NoDups)
 
 # export .csv
+setwd("~/Documents/Papers/Biogeography/Aus Isl traits/out")
 write.csv(ausislalaNoZero.NoDups, "AusIslalaNoZero.NoDups.csv", row.names=FALSE)
 
 # plot with ggplot2
@@ -3133,6 +3297,7 @@ predMamSR.sort <- predMamSR.dat[order(predMamSR.dat$areakm2, decreasing=T),]
 head(predMamSR.sort)
 
 # export
+setwd("~/Documents/Papers/Biogeography/Aus Isl traits/out")
 write.csv(predMamSR.sort, "predMamSRsort.csv", row.names=FALSE)
 
 
@@ -3160,6 +3325,7 @@ predAvSR.sort <- predAvSR.dat[order(predAvSR.dat$areakm2, decreasing=T),]
 head(predAvSR.sort)
 
 # export
+setwd("~/Documents/Papers/Biogeography/Aus Isl traits/out")
 write.csv(predAvSR.sort, "predAvSRsort.csv", row.names=FALSE)
 
 # reptiles
@@ -3186,6 +3352,7 @@ predReptSR.sort <- predReptSR.dat[order(predReptSR.dat$areakm2, decreasing=T),]
 head(predReptSR.sort)
 
 # export
+setwd("~/Documents/Papers/Biogeography/Aus Isl traits/out")
 write.csv(predReptSR.sort, "predReptSRsort.csv", row.names=FALSE)
 
 # amphibians
@@ -3212,6 +3379,7 @@ predAmphSR.sort <- predAmphSR.dat[order(predAmphSR.dat$areakm2, decreasing=T),]
 head(predAmphSR.sort)
 
 # export
+setwd("~/Documents/Papers/Biogeography/Aus Isl traits/out")
 write.csv(predAmphSR.sort, "predAmphSRsort.csv", row.names=FALSE)
 
 
@@ -3239,6 +3407,7 @@ predReptSR.sort <- predReptSR.dat[order(predReptSR.dat$areakm2, decreasing=T),]
 head(predReptSR.sort)
 
 # export
+setwd("~/Documents/Papers/Biogeography/Aus Isl traits/out")
 write.csv(predReptSR.sort, "predReptSRsort.csv", row.names=FALSE)
 
 # vertebrates (mammals + birds + amphibians + reptiles)
@@ -3265,6 +3434,7 @@ predVertSR.sort <- predVertSR.dat[order(predVertSR.dat$areakm2, decreasing=T),]
 head(predVertSR.sort)
 
 # export
+setwd("~/Documents/Papers/Biogeography/Aus Isl traits/out")
 write.csv(predVertSR.sort, "predVertSRsort.csv", row.names=FALSE)
 
 
@@ -3400,6 +3570,7 @@ vert.z.dat <- data.frame(rem.spp=rem.spp.vec,
                       amph.z=amph.z.dat$z, amph.z.se=amph.z.dat$z.se)
 # export
 head(vert.z.dat)
+setwd("~/Documents/Papers/Biogeography/Aus Isl traits/out")
 write.csv(vert.z.dat, "vertZdat.csv", row.names=FALSE)
 
 
@@ -3414,6 +3585,7 @@ write.csv(vert.z.dat, "vertZdat.csv", row.names=FALSE)
 ## mammals
 
 # import trait data
+setwd("~/Documents/Papers/Biogeography/Aus Isl traits/data/SahulTraits")
 mamtraits <- read.csv("SahulTraitsMam.csv", header=TRUE)
 head(mamtraits)
 
@@ -3627,7 +3799,7 @@ traits_summ <- mFD::sp.tr.summary(
 #traits_summ$"tr_types" 
 #traits_summ$"mod_list"
 
-# Summary of the assemblages * species dataframe:
+# summary of the assemblages * species dataframe:
 island_pres_mat <- island_pres_df
 row.names(island_pres_mat) <- island_pres_mat$FID
 island_pres_mat$FID <- NULL
@@ -3686,7 +3858,7 @@ tt$trait_name[tt$trait_name=="Log_brain_mass"] <- "Log_BrainMassResid"
 # cut trait type df back to traits in sp_traits
 tt <- tt[tt$trait_name%in%names(sp_traits),]
 
-#reorder rows to match cols in sp_traits
+# reorder rows to match cols in sp_traits
 tt <- tt[match(names(sp_traits), tt$trait_name), ]
 
 sp_dist <- mFD::funct.dist(  # might want to change w.type
@@ -3713,6 +3885,9 @@ traits_to_remove <- c(
 )
 sp_traits_clean <- sp_traits[, !(names(sp_traits) %in% traits_to_remove)]
 tt_clean <- tt[!(tt$trait_name %in% traits_to_remove), ]
+
+summary(sp_traits_clean)
+head(sp_traits_clean)
 
 # rerun to calculate distances
 # calculate functional distances
@@ -3750,6 +3925,85 @@ enough <- island_pres_mat[rs,]
 dim(sp_coords)
 dim(enough)
 
+# correlations between traits and axes
+Tcorrs1 <- traits.faxes.cor(sp_tr = sp_traits, sp_faxes_coord = sp_coords[,paste("PC",1:3, sep="")])
+Tcorrs1 <- Tcorrs1[order(Tcorrs1$axis, Tcorrs1$value), ]
+
+## details
+alpha_FD3 <- alpha.fd.multidim(
+  sp_faxes_coord = sp_coords[, paste("PC", 1:3, sep = "")],
+  asb_sp_w       = as.matrix(enough)
+)
+dets3 <- alpha_FD3$details
+
+## centroids (no need to sub-sample)
+cr <- function(x, n_coords) {
+  coords <- x$asb_G_coord
+  
+  # dynamically bind the specified number of coords
+  cents_list <- lapply(1:n_coords, function(i) coords[[i]])
+  cents <- do.call(rbind, cents_list)
+  cents <- data.frame(cents)
+  cents$FID <- names(coords)[1:n_coords]
+  cents$FID <- gsub("traits_", "", cents$FID)
+  return(cents)
+}
+centroids3 <- cr(dets3, dim(enough)[1])
+
+# merge centroids with island data
+head(ausisldatcorr)
+ausisles.mamala.centroids <- merge(centroids3, ausisldatcorr, by="FID", all.x=TRUE)
+ausisles.mamala.centroids$larea <- log10(ausisles.mamala.centroids$area_2/1e6)
+ausisles.mamala.centroids$ldistance <- log10(ausisles.mamala.centroids$distance/1e3)
+head(ausisles.mamala.centroids)
+
+# export
+setwd("~/Documents/Papers/Biogeography/Aus Isl traits/out")
+write.csv(ausisles.mamala.centroids, file="AUS_mamala_centroids.csv", row.names=FALSE)
+
+
+## plot PC1 by area_2 in ggplot2
+pc1centroidarea <- ggplot(ausisles.mamala.centroids, aes(x=(area_2/1e6), y=PC1)) +
+  geom_point() +
+  scale_x_log10() +
+  geom_smooth(method="lm", se=TRUE, col="blue") +
+  xlab("island area (km2)") +
+  ylab("PC1 centroid") +
+  theme_minimal()
+pc1centroidarea
+
+## linear fit
+pc1centroidarea.fit <- lm(PC1 ~ log10(area_2/1e6), data=ausisles.mamala.centroids)
+summary(pc1centroidarea.fit)
+
+## plot PC2 by area_2 in ggplot2
+pc2centroidarea <- ggplot(ausisles.mamala.centroids, aes(x=(area_2/1e6), y=PC2)) +
+  geom_point() +
+  geom_smooth(method="lm", se=TRUE, col="blue") +
+  scale_x_log10() +
+  xlab("island area (km2)") +
+  ylab("PC2 centroid") +
+  theme_minimal()
+pc2centroidarea
+
+pc2centroidarea.fit <- lm(PC2 ~ log10(area_2/1e6), data=ausisles.mamala.centroids)
+summary(pc2centroidarea.fit)
+
+## plot PC3 by area_2 in ggplot2
+pc3centroidarea <- ggplot(ausisles.mamala.centroids, aes(x=(area_2/1e6), y=PC3)) +
+  geom_point() +
+  scale_x_log10() +
+  geom_smooth(method="lm", se=TRUE, col="blue") +
+  xlab("island area (km2)") +
+  ylab("PC3 centroid") +
+  theme_minimal()
+pc3centroidarea
+
+pc3centroidarea.fit <- lm(PC3 ~ log10(area_2/1e6), data=ausisles.mamala.centroids)
+summary(pc3centroidarea.fit)
+
+
+
 FD <- alpha.fd.multidim(sp_faxes_coord = sp_coords[,paste("PC",1:3, sep="")], asb_sp_w = as.matrix(enough)) # cut to islands with 3 or more species, can only use 2 PCoAs
 inds <- FD$functional_diversity_indices  
 inds$FID <- as.numeric(rownames(inds)) # add FID to indices
@@ -3761,7 +4015,7 @@ ausisles.mamala.traitIndices <- merge(inds, ausisldatcorr, by="FID", all.x=TRUE)
 head(ausisles.mamala.traitIndices)
 
 # trait diversity by island area
-plot(log10(ausisles.mamala.traitIndices$area), log10(ausisles.mamala.traitIndices$fric), pch=19)
+plot(log10(ausisles.mamala.traitIndices$area_2/1e6), log10(ausisles.mamala.traitIndices$fric), pch=19)
 
 head(ausisles.mamala.traitIndices)
 ausisles.mamala.traitIndices$larea <- log10(ausisles.mamala.traitIndices$area_2/1e6)
@@ -3798,6 +4052,15 @@ head(ausisles.mamala.traitIndices)
 # output data for outside graphing
 setwd("~/Documents/Papers/Biogeography/Aus Isl traits/out")
 write.csv(SARlinpred.sort, file="AUS_SARlinpredmam.csv", row.names=FALSE)
+
+# trait diversity by island area
+plot(log10(ausisles.mamala.traitIndices$distance/1000), logit(ausisles.mamala.traitIndices$fric), pch=19)
+d2mmamfric.fit <- lm(logit(fric) ~ log10(distance/1000), data=ausisles.mamala.traitIndices)
+summary(d2mmamfric.fit)
+
+## export
+setwd("~/Documents/Papers/Biogeography/Aus Isl traits/out")
+write.csv(ausisles.mamala.traitIndices, file="AUSmamala_traitIndices.csv", row.names=FALSE)
 
 ## functional richness
 FRIClinfit <- lm(lfric ~ larea, data=ausisles.mamala.traitIndices)
@@ -3952,12 +4215,14 @@ abline(FRIClinfit.sc, col="blue", lwd=2, lty=2)
 
 
 
+
 #############################
 #############################
 ## bird traits (AVONET)
 #############################
 #############################
 
+setwd("~/Documents/Papers/Biogeography/Aus Isl traits/data/bird traits/")
 
 # read in 3 versions (different taxonomy used in each)
 bl <- read_excel ("TraitData/AVONET1_Birdlife.xlsx", sheet = "AVONET1_BirdLife")
@@ -4266,6 +4531,7 @@ attr(gdist,"weights") # all have positive weights
 qual <- quality.fspaces(sp_dist = gdist, fdendro = "average", maxdim_pcoa = 12,
                         deviation_weighting = c("absolute", "squared"), fdist_scaling = c(TRUE, FALSE)) 
 
+
 # how much variation explained by each PCoA?
 round(qual$"quality_fspaces", 3)
 eigs <- qual$details_fspaces$pc_eigenvalues
@@ -4289,6 +4555,86 @@ enough <- island_pres_mat[rs,]
 dim(sp_coords)
 dim(enough)
 
+# correlations between traits and axes
+Tcorrs2 <- traits.faxes.cor(sp_tr = avsp_traits, sp_faxes_coord = sp_coords[,paste("PC",1:3, sep="")])
+Tcorrs2 <- Tcorrs2[order(Tcorrs2$axis, Tcorrs2$value), ]
+
+## details
+alpha_FD3_av <- alpha.fd.multidim(
+  sp_faxes_coord = sp_coords[, paste("PC", 1:3, sep = "")],
+  asb_sp_w       = as.matrix(enough)
+)
+dets3_av <- alpha_FD3_av$details
+
+## centroids (no need to sub-sample)
+cr <- function(x, n_coords) {
+  coords <- x$asb_G_coord
+  
+  # dynamically bind the specified number of coords
+  cents_list <- lapply(1:n_coords, function(i) coords[[i]])
+  cents <- do.call(rbind, cents_list)
+  cents <- data.frame(cents)
+  cents$FID <- names(coords)[1:n_coords]
+  cents$FID <- gsub("traits_", "", cents$FID)
+  return(cents)
+}
+centroids3_av <- cr(dets3_av, dim(enough)[1])
+
+# merge centroids with island data
+head(ausisldatcorr)
+dim(ausisldatcorr)
+ausisles.avala.centroids <- merge(centroids3_av, ausisldatcorr, by="FID", all.x=TRUE)
+ausisles.avala.centroids$larea <- log10(ausisles.avala.centroids$area_2/1e6)
+ausisles.avala.centroids$ldistance <- log10(ausisles.avala.centroids$distance/1e3)
+head(ausisles.avala.centroids)
+
+# export
+setwd("~/Documents/Papers/Biogeography/Aus Isl traits/out")
+write.csv(ausisles.avala.centroids, file="AUS_avala_centroids.csv", row.names=FALSE)
+
+
+## plot PC1 by area_2 in ggplot2
+pc1centroidarea <- ggplot(ausisles.avala.centroids, aes(x=(area_2/1e6), y=PC1)) +
+  geom_point() +
+  scale_x_log10() +
+  geom_smooth(method="lm", se=TRUE, col="blue") +
+  xlab("island area (km2)") +
+  ylab("PC1 centroid") +
+  theme_minimal()
+pc1centroidarea
+
+## linear fit
+pc1centroidarea.fit <- lm(PC1 ~ log10(area_2/1e6), data=ausisles.avala.centroids)
+summary(pc1centroidarea.fit)
+
+## plot PC2 by area_2 in ggplot2
+pc2centroidarea <- ggplot(ausisles.avala.centroids, aes(x=(area_2/1e6), y=PC2)) +
+  geom_point() +
+  geom_smooth(method="lm", se=TRUE, col="blue") +
+  scale_x_log10() +
+  xlab("island area (km2)") +
+  ylab("PC2 centroid") +
+  theme_minimal()
+pc2centroidarea
+
+pc2centroidarea.fit <- lm(PC2 ~ log10(area_2/1e6), data=ausisles.avala.centroids)
+summary(pc2centroidarea.fit)
+
+## plot PC3 by area_2 in ggplot2
+pc3centroidarea <- ggplot(ausisles.avala.centroids, aes(x=(area_2/1e6), y=PC3)) +
+  geom_point() +
+  scale_x_log10() +
+  geom_smooth(method="lm", se=TRUE, col="blue") +
+  xlab("island area (km2)") +
+  ylab("PC3 centroid") +
+  theme_minimal()
+pc3centroidarea
+
+pc3centroidarea.fit <- lm(PC3 ~ log10(area_2/1e6), data=ausisles.avala.centroids)
+summary(pc3centroidarea.fit)
+
+
+
 FD <- alpha.fd.multidim(sp_faxes_coord = sp_coords[,paste("PC",1:3, sep="")],
                         asb_sp_w = as.matrix(enough)) # cut to islands with 3 or more species,
 # can only use 2 PCoAs
@@ -4302,7 +4648,7 @@ ausisles.avala.traitIndices <- merge(avinds, ausisldatcorr, by="FID", all.x=TRUE
 head(ausisles.avala.traitIndices)
 
 # trait diversity by island area
-plot(log10(ausisles.avala.traitIndices$area), log10(ausisles.avala.traitIndices$fric), pch=19)
+plot(log10(ausisles.avala.traitIndices$area_2/1e6), log10(ausisles.avala.traitIndices$fric), pch=19)
 
 head(ausisles.avala.traitIndices)
 ausisles.avala.traitIndices$larea <- log10(ausisles.avala.traitIndices$area_2/1e6)
@@ -4340,6 +4686,17 @@ head(ausisles.avala.traitIndices)
 # output data for outside graphing
 setwd("~/Documents/Papers/Biogeography/Aus Isl traits/out")
 write.csv(SARlinpred.sort, file="AUS_SARlinpredav.csv", row.names=FALSE)
+
+# trait diversity by distance to mainland
+plot(log10(ausisles.avala.traitIndices$distance/1000), logit(ausisles.avala.traitIndices$fric), pch=19)
+d2mavfric.fit <- lm(logit(fric) ~ log10(distance/1000), data=ausisles.avala.traitIndices)
+summary(d2mavfric.fit)
+
+## export
+setwd("~/Documents/Papers/Biogeography/Aus Isl traits/out")
+write.csv(ausisles.avala.traitIndices, file="AUSavala_traitIndices.csv", row.names=FALSE)
+
+
 
 ## functional richness
 FRIClinfit <- lm(lfric ~ larea, data=ausisles.avala.traitIndices)
@@ -4457,8 +4814,6 @@ FD.fnnd.plot
 grid.arrange(FD.SR.area.plot, FD.fric.plot, FD.fnnd.plot, ncol=3, nrow=1)
 
 
-
-
 # species richness vs. functional diversity
 FD.SR.fdis.plot <- ggplot(ausisles.avala.traitIndices, aes(x=sp_richn, y=fdis)) +
   geom_point() +
@@ -4509,6 +4864,4391 @@ plot(log10(avTraitSRout$area_2.x/1e6), avTraitSRout$lfric.sc, xlab="island area 
 abline(FRIClinfit.sc, col="red", lwd=2, lty=2)
 
 
-                     
 ## save workspace
+setwd("~/Documents/Papers/Biogeography/Aus Isl traits/R images")
 save.image(file="AUS_Isl_traits.RData")
+
+
+
+##################################
+## community and trait turnover ##
+##################################
+## import straight-line distance between all islands dataset
+setwd("~/Documents/Papers/Biogeography/Aus Isl traits/out/")
+isldistbtw <- read.csv("ausislands_centroid_distMat.csv", header=T, stringsAsFactors=F)
+head(isldistbtw)
+dim(isldistbtw)
+
+## mammals
+head(ausisles.mamala.spp)
+
+mam.sp.vec <- attr(table(ausisles.mamala.spp$scientific), "names")
+length(mam.sp.vec)
+
+# make a matrix of species presence/absence
+mam_pres_mat <- table(ausisles.mamala.spp$FID, ausisles.mamala.spp$scientific)
+
+# convert table to a data frame with species as columns
+mam_pres_mat_df <- as.data.frame.matrix(mam_pres_mat)
+
+# add FID as its own column (from row names)
+mam_pres_mat_df$FID <- rownames(mam_pres_mat_df)
+
+# move FID to the first column
+mam_pres_mat_df <- mam_pres_mat_df[, c("FID", setdiff(names(mam_pres_mat_df), "FID"))]
+
+# reset row names
+rownames(mam_pres_mat_df) <- NULL
+
+head(mam_pres_mat_df)
+dim(mam_pres_mat_df)
+
+## remove islands with 0 species
+mam_pres_mat_df_noZero <- mam_pres_mat_df[rowSums(mam_pres_mat_df[, -1]) > 0, ]
+head(mam_pres_mat_df_noZero)
+dim(mam_pres_mat_df_noZero)
+
+## Jaccard's index of dissimilarity
+mam.Jacc <- vegan::vegdist(mam_pres_mat_df_noZero[, -1], method = "jaccard", binary = TRUE, upper=T, na.rm=T)
+str(mam.Jacc)
+
+# sanity check
+mat <- as.matrix(mam_pres_mat_df_noZero[, -1])
+mat <- (mat > 0) * 1
+
+j <- 1
+k <- 2
+
+x <- mat[j, ]
+y <- mat[k, ]
+
+a <- sum(x == 1 & y == 1)
+b <- sum(x == 1 & y == 0)
+c <- sum(x == 0 & y == 1)
+
+manual_jaccard <- (b + c) / (a + b + c)
+
+vegan_jaccard <- as.matrix(mam.Jacc)[j, k]
+
+c(
+  shared_a = a,
+  unique_j_b = b,
+  unique_k_c = c,
+  manual_jaccard = manual_jaccard,
+  vegan_jaccard = vegan_jaccard
+)
+
+all.equal(manual_jaccard, vegan_jaccard)
+
+# convert to a data frame
+mam.Jacc.df <- as.data.frame(as.matrix(mam.Jacc))
+
+# add FID as its own column (from row names)
+mam.Jacc.df$FID <- mam_pres_mat_df_noZero$FID
+head(mam.Jacc.df)
+
+# move FID to the first column
+mam.Jacc.df <- mam.Jacc.df[, c("FID", setdiff(names(mam.Jacc.df), "FID"))]
+head(mam.Jacc.df)
+
+# reset row names
+rownames(mam.Jacc.df) <- NULL
+
+## add island name to column title
+colnames(mam.Jacc.df) <- c("FID", mam_pres_mat_df_noZero$FID)
+head(mam.Jacc.df)
+dim(mam.Jacc.df)
+
+## melt to create a long format data frame
+mam.Jacc.melt <- reshape2::melt(mam.Jacc.df, id.vars = "FID", variable.name = "TargetFID", value.name = "jacc")
+head(mam.Jacc.melt)
+str(mam.Jacc.melt)
+
+## remove FIDs that are the same
+mam.Jacc.melt <- mam.Jacc.melt[mam.Jacc.melt$FID != mam.Jacc.melt$TargetFID, ]
+head(mam.Jacc.melt)
+
+# change FIDs and TargetIDs to integer
+mam.Jacc.melt$FID <- as.integer(mam.Jacc.melt$FID)
+mam.Jacc.melt$TargetFID <- as.integer(as.character(mam.Jacc.melt$TargetFID))
+str(mam.Jacc.melt)
+dim(mam.Jacc.melt)
+
+## remove identical pairs
+mam.Jacc.melt <- mam.Jacc.melt[!duplicated(t(apply(mam.Jacc.melt, 1, sort))), ]
+dim(mam.Jacc.melt)
+
+## cycle through island FIDs and add physical distance to data frame
+dist.vec <- rep(NA, dim(mam.Jacc.melt)[1])
+
+## find factors of number of rows in mam.Jacc.melt
+find_factors <- function(n) {
+  factors <- which(n %% 1:n == 0)
+  return(factors)
+}
+dim.factors <- find_factors(dim(mam.Jacc.melt)[1])
+dim.factors
+
+itdiv <- dim.factors[length(dim.factors)-3] # use 4th-largest factor as the iteration divisor
+
+# creating and registering the cluster
+local.cluster <- parallel::makeCluster(
+  parallel::detectCores() - 1,
+  type = "PSOCK"
+)
+doParallel::registerDoParallel(cl = local.cluster)
+
+for (m in 1:dim(mam.Jacc.melt)[1]) {
+  FID.it.dists <- subset(isldistbtw, InputID == mam.Jacc.melt$FID[m])
+  dist.vec[m] <- FID.it.dists$Distance[which(FID.it.dists$TargetID == mam.Jacc.melt$TargetFID[m])] / 1000 # convert to km
+    if (m %% itdiv == 0) {
+      print(paste("m = ", m, " of ", dim(mam.Jacc.melt)[1], " (", round(m/dim(mam.Jacc.melt)[1]*100, 1), "%)", sep=""))
+    } # end if
+} # end m loop
+
+# stopping the cluster
+parallel::stopCluster(cl = local.cluster)
+
+## add to mam.Jacc.melt
+mam.Jacc.melt$distkm <- dist.vec
+head(mam.Jacc.melt)
+dim(mam.Jacc.melt)
+
+# export
+setwd("~/Documents/Papers/Biogeography/Aus Isl traits/out")
+write.csv(mam.Jacc.melt, file="AUSmamJaccDist.csv", row.names=FALSE)
+
+## import from previous run
+setwd("~/Documents/Papers/Biogeography/Aus Isl traits/out")
+mam.Jacc.melt <- read.csv("AUSmamJaccDist.csv", header=T, stringsAsFactors=F)
+head(mam.Jacc.melt)
+
+## add number of species for each island in the pair
+head(mam_pres_mat_df_noZero)
+colnames(mam_pres_mat_df_noZero)
+
+# binary presence/absence
+mam_pres_mat_df_noZeroBin <- mam_pres_mat_df_noZero
+mam_pres_mat_df_noZeroBin[mam_pres_mat_df_noZeroBin > 0] <- 1
+head(mam_pres_mat_df_noZeroBin)
+
+SR <- apply(mam_pres_mat_df_noZeroBin[, -1], 1, sum) # species richness by island)
+SRdf <- data.frame(FID = mam_pres_mat_df_noZero$FID, SR = SR)
+head(SRdf)
+
+# merge to mam.Jacc.melt
+mam.Jacc.melt.SR <- merge(mam.Jacc.melt, SRdf, by.x="FID", by.y="FID", all.x=TRUE)
+mam.Jacc.melt.SR <- merge(mam.Jacc.melt.SR, SRdf, by.x="TargetFID", by.y="FID", all.x=TRUE, suffixes=c(".is1", ".is2"))
+head(mam.Jacc.melt.SR)
+
+## absolute ratio of SRs
+mam.Jacc.melt.SR$SRratio <- apply(mam.Jacc.melt.SR[,c("SR.is1","SR.is2")], MARGIN=1,
+                                  function(x) max(c(x[1],x[2])) / min(c(x[1],x[2])))
+head(mam.Jacc.melt.SR)
+
+## recalculate logit Jaccard's correcting for 0s and 1s
+mam.Jacc.melt.SR$ljacc <- ifelse(mam.Jacc.melt.SR$jacc ==0, logit(0.01), mam.Jacc.melt.SR$ljacc)
+mam.Jacc.melt.SR$ljacc <- ifelse(mam.Jacc.melt.SR$jacc ==1, logit(0.99), mam.Jacc.melt.SR$ljacc)
+head(mam.Jacc.melt.SR)
+
+## plot Jaccard's index of dissimilarity against species richness ratio
+mam.Jacc.SR.plot <- ggplot(mam.Jacc.melt.SR, aes(x=SRratio, y=jacc)) +
+  geom_point() +
+  #geom_smooth(method="lm", se=T, color="blue") +
+  scale_x_log10() +
+  xlab("absolute species richness ratio") +
+  ylab("Jaccard's index of species dissimilarity") +
+  theme_minimal()
+mam.Jacc.SR.plot
+
+
+## plot Jaccard's index of dissimilarity against distance with ggplot2
+mam.Jacc.dist.plot <- ggplot(mam.Jacc.melt, aes(x=distkm, y=logit(jacc))) +
+  geom_point() +
+  geom_smooth(method="lm", se=T, color="blue") +
+  #scale_x_log10() +
+  xlab("straight-line distance between islands (km)") +
+  ylab("logit Jaccard's index of species dissimilarity") +
+  theme_minimal()
+mam.Jacc.dist.plot
+
+mam.Jacc.melt$ljacc <- logit(mam.Jacc.melt$jacc)
+mam.Jacc.melt.noNA <- na.omit(mam.Jacc.melt) # remove NAs)
+
+# remove infinite values
+mam.Jacc.melt.noNA <- mam.Jacc.melt.noNA[is.finite(mam.Jacc.melt.noNA$ljacc) & 
+                                           is.finite(mam.Jacc.melt.noNA$distkm), ]
+mam.Jacc.dist.fit <- lm(ljacc ~ distkm, data=mam.Jacc.melt.noNA)
+summary(mam.Jacc.dist.fit)
+head(mam.Jacc.melt.noNA)
+
+## scaled values to compare taxa
+mam.Jacc.melt.noNA$lJacc.sc <- scale(mam.Jacc.melt.noNA$ljacc, center = TRUE, scale = TRUE)
+mam.Jacc.melt.noNA$lDist.sc <- scale(mam.Jacc.melt.noNA$distkm, center = TRUE, scale = TRUE)
+mam.Jacc.dist.fit.sc <- lm(lJacc.sc ~ lDist.sc, data=mam.Jacc.melt.noNA)
+summary(mam.Jacc.dist.fit.sc)
+mam.Jacc.dist.fit.sc.summ <- summary(mam.Jacc.dist.fit.sc)
+mam.Jacc.dist.slope.sc <- coefficients(mam.Jacc.dist.fit.sc)[2]
+mam.Jacc.dist.slopeSE.sc <- mam.Jacc.dist.fit.sc.summ$coefficients[2, 2]
+
+
+## birds
+head(ausisles.avala.spp)
+
+av.sp.vec <- attr(table(ausisles.avala.spp$scientific), "names")
+length(av.sp.vec)
+
+# make a matrix of species presence/absence
+av_pres_mat <- table(ausisles.avala.spp$FID, ausisles.avala.spp$scientific)
+
+# convert table to a data frame with species as columns
+av_pres_mat_df <- as.data.frame.matrix(av_pres_mat)
+
+# add FID as its own column (from row names)
+av_pres_mat_df$FID <- rownames(av_pres_mat_df)
+
+# move FID to the first column
+av_pres_mat_df <- av_pres_mat_df[, c("FID", setdiff(names(av_pres_mat_df), "FID"))]
+
+# reset row names
+rownames(av_pres_mat_df) <- NULL
+
+head(av_pres_mat_df)
+dim(av_pres_mat_df)
+
+## remove islands with 0 species
+av_pres_mat_df_noZero <- av_pres_mat_df[rowSums(av_pres_mat_df[, -1]) > 0, ]
+dim(av_pres_mat_df_noZero)
+
+## Jaccard's index of dissimilarity
+av.Jacc <- vegan::vegdist(av_pres_mat_df_noZero[, -1], method = "jaccard", binary = TRUE, upper=T, na.rm=T)
+
+# convert to a data frame
+av.Jacc.df <- as.data.frame(as.matrix(av.Jacc))
+
+# add FID as its own column (from row names)
+av.Jacc.df$FID <- av_pres_mat_df_noZero$FID
+head(av.Jacc.df)
+
+# move FID to the first column
+av.Jacc.df <- av.Jacc.df[, c("FID", setdiff(names(av.Jacc.df), "FID"))]
+head(av.Jacc.df)
+
+# reset row names
+rownames(av.Jacc.df) <- NULL
+
+## add island name to column title
+colnames(av.Jacc.df) <- c("FID", av_pres_mat_df_noZero$FID)
+head(av.Jacc.df)
+dim(av.Jacc.df)
+
+## melt to create a long format data frame
+av.Jacc.melt <- reshape2::melt(av.Jacc.df, id.vars = "FID", variable.name = "TargetFID", value.name = "jacc")
+head(av.Jacc.melt)
+str(av.Jacc.melt)
+
+## remove FIDs that are the same
+av.Jacc.melt <- av.Jacc.melt[av.Jacc.melt$FID != av.Jacc.melt$TargetFID, ]
+head(av.Jacc.melt)
+
+# change FIDs and TargetIDs to integer
+av.Jacc.melt$FID <- as.integer(av.Jacc.melt$FID)
+av.Jacc.melt$TargetFID <- as.integer(as.character(av.Jacc.melt$TargetFID))
+str(av.Jacc.melt)
+dim(av.Jacc.melt)
+
+## remove identical pairs
+av.Jacc.melt <- av.Jacc.melt[!duplicated(t(apply(av.Jacc.melt, 1, sort))), ]
+dim(av.Jacc.melt)
+
+## cycle through island FIDs and add physical distance to data frame
+dist.vec <- rep(NA, dim(av.Jacc.melt)[1])
+
+## find factors of number of rows in av.Jacc.melt
+find_factors <- function(n) {
+  factors <- which(n %% 1:n == 0)
+  return(factors)
+}
+dim.factors <- find_factors(dim(av.Jacc.melt)[1])
+dim.factors
+
+itdiv <- dim.factors[length(dim.factors)-1] # use 2nd-largest factor as the iteration divisor
+
+# creating and registering the cluster
+local.cluster <- parallel::makeCluster(
+  parallel::detectCores() - 1,
+  type = "PSOCK"
+)
+doParallel::registerDoParallel(cl = local.cluster)
+
+for (m in 1:dim(av.Jacc.melt)[1]) {
+  FID.it.dists <- subset(isldistbtw, InputID == av.Jacc.melt$FID[m])
+  dist.vec[m] <- FID.it.dists$Distance[which(FID.it.dists$TargetID == av.Jacc.melt$TargetFID[m])] / 1000 # convert to km
+  if (m %% itdiv == 0) {
+    print(paste("m = ", m, " of ", dim(av.Jacc.melt)[1], " (", round(m/dim(av.Jacc.melt)[1]*100, 1), "%)", sep=""))
+  } # end if
+} # end m loop
+
+# stopping the cluster
+parallel::stopCluster(cl = local.cluster)
+
+## add to av.Jacc.melt
+av.Jacc.melt$distkm <- dist.vec
+head(av.Jacc.melt)
+dim(av.Jacc.melt)
+
+## plot Jaccard's index of dissimilarity against distance with ggplot2
+av.Jacc.dist.plot <- ggplot(av.Jacc.melt, aes(x=distkm, y=logit(jacc))) +
+  geom_point() +
+  geom_smooth(method="lm", se=T, color="blue") +
+  #scale_x_log10() +
+  xlab("straight-line distance between islands (km)") +
+  ylab("logit Jaccard's index of species dissimilarity") +
+  theme_minimal()
+av.Jacc.dist.plot
+
+av.Jacc.melt$ljacc <- logit(av.Jacc.melt$jacc)
+
+# export
+setwd("~/Documents/Papers/Biogeography/Aus Isl traits/out")
+write.csv(av.Jacc.melt, file="AUSavJaccDist.csv", row.names=FALSE)
+
+## import from previous run
+setwd("~/Documents/Papers/Biogeography/Aus Isl traits/out")
+av.Jacc.melt <- read.csv("AUSavJaccDist.csv", header=T, stringsAsFactors=F)
+head(av.Jacc.melt)
+
+## add number of species for each island in the pair
+head(av_pres_mat_df_noZero)
+colnames(av_pres_mat_df_noZero)
+
+# binary presence/absence
+av_pres_mat_df_noZeroBin <- av_pres_mat_df_noZero
+av_pres_mat_df_noZeroBin[av_pres_mat_df_noZeroBin > 0] <- 1
+head(av_pres_mat_df_noZeroBin)
+
+SR <- apply(av_pres_mat_df_noZeroBin[, -1], 1, sum) # species richness by island)
+SRdf <- data.frame(FID = av_pres_mat_df_noZero$FID, SR = SR)
+head(SRdf)
+
+# merge to mam.Jacc.melt
+av.Jacc.melt.SR <- merge(av.Jacc.melt, SRdf, by.x="FID", by.y="FID", all.x=TRUE)
+av.Jacc.melt.SR <- merge(av.Jacc.melt.SR, SRdf, by.x="TargetFID", by.y="FID", all.x=TRUE, suffixes=c(".is1", ".is2"))
+head(av.Jacc.melt.SR)
+
+## absolute ratio of SRs
+av.Jacc.melt.SR$SRratio <- apply(av.Jacc.melt.SR[,c("SR.is1","SR.is2")], MARGIN=1,
+                                  function(x) max(c(x[1],x[2])) / min(c(x[1],x[2])))
+head(av.Jacc.melt.SR)
+
+## recalculate logit Jaccard's correcting for 0s and 1s
+av.Jacc.melt.SR$ljacc <- ifelse(av.Jacc.melt.SR$jacc ==0, logit(0.01), av.Jacc.melt.SR$ljacc)
+av.Jacc.melt.SR$ljacc <- ifelse(av.Jacc.melt.SR$jacc ==1, logit(0.99), av.Jacc.melt.SR$ljacc)
+head(av.Jacc.melt.SR)
+
+## plot Jaccard's index of dissimilarity against species richness ratio
+av.Jacc.SR.plot <- ggplot(av.Jacc.melt.SR, aes(x=SRratio, y=jacc)) +
+  geom_point() +
+  #geom_smooth(method="lm", se=T, color="blue") +
+  scale_x_log10() +
+  xlab("absolute species richness ratio") +
+  ylab("Jaccard's index of species dissimilarity") +
+  theme_minimal()
+av.Jacc.SR.plot
+
+## plot Jaccard's index of dissimilarity against distance with ggplot2
+av.Jacc.dist.plot <- ggplot(av.Jacc.melt, aes(x=distkm, y=logit(jacc))) +
+  geom_point() +
+  geom_smooth(method="lm", se=T, color="blue") +
+  #scale_x_log10() +
+  xlab("straight-line distance between islands (km)") +
+  ylab("logit Jaccard's index of species dissimilarity") +
+  theme_minimal()
+av.Jacc.dist.plot
+
+av.Jacc.melt$ljacc <- logit(av.Jacc.melt$jacc)
+av.Jacc.melt.noNA <- na.omit(av.Jacc.melt) # remove NAs)
+
+av.Jacc.melt.noNA <- na.omit(av.Jacc.melt) # remove NAs)
+summary(av.Jacc.melt.noNA)
+
+# remove infinite values
+av.Jacc.melt.noNA <- av.Jacc.melt.noNA[is.finite(av.Jacc.melt.noNA$ljacc) & 
+                                             is.finite(av.Jacc.melt.noNA$distkm), ]
+av.Jacc.dist.fit <- lm(ljacc ~ distkm, data=av.Jacc.melt.noNA)
+summary(av.Jacc.dist.fit)
+head(av.Jacc.melt.noNA)
+
+## scaled values to compare taxa
+av.Jacc.melt.noNA$lJacc.sc <- scale(av.Jacc.melt.noNA$ljacc, center = TRUE, scale = TRUE)
+av.Jacc.melt.noNA$lDist.sc <- scale(av.Jacc.melt.noNA$distkm, center = TRUE, scale = TRUE)
+av.Jacc.dist.fit.sc <- lm(lJacc.sc ~ lDist.sc, data=av.Jacc.melt.noNA)
+summary(av.Jacc.dist.fit.sc)
+av.Jacc.dist.fit.sc.summ <- summary(av.Jacc.dist.fit.sc)
+av.Jacc.dist.slope.sc <- coefficients(av.Jacc.dist.fit.sc)[2]
+av.Jacc.dist.slopeSE.sc <- av.Jacc.dist.fit.sc.summ$coefficients[2, 2]
+
+
+## reptiles
+head(ausisles.reptala.spp)
+
+rept.sp.vec <- attr(table(ausisles.reptala.spp$scientific), "names")
+length(rept.sp.vec)
+
+# make a matrix of species presence/absence
+rept_pres_mat <- table(ausisles.reptala.spp$FID, ausisles.reptala.spp$scientific)
+
+# convert table to a data frame with species as columns
+rept_pres_mat_df <- as.data.frame.matrix(rept_pres_mat)
+
+# add FID as its own column (from row names)
+rept_pres_mat_df$FID <- rownames(rept_pres_mat_df)
+
+# move FID to the first column
+rept_pres_mat_df <- rept_pres_mat_df[, c("FID", setdiff(names(rept_pres_mat_df), "FID"))]
+
+# reset row names
+rownames(rept_pres_mat_df) <- NULL
+
+head(rept_pres_mat_df)
+dim(rept_pres_mat_df)
+
+## remove islands with 0 species
+rept_pres_mat_df_noZero <- rept_pres_mat_df[rowSums(rept_pres_mat_df[, -1]) > 0, ]
+dim(rept_pres_mat_df_noZero)
+
+## Jaccard's index of dissimilarity
+rept.Jacc <- vegan::vegdist(rept_pres_mat_df_noZero[, -1], method = "jaccard", binary = TRUE, upper=T, na.rm=T)
+
+# convert to a data frame
+rept.Jacc.df <- as.data.frame(as.matrix(rept.Jacc))
+
+# add FID as its own column (from row names)
+rept.Jacc.df$FID <- rept_pres_mat_df_noZero$FID
+head(rept.Jacc.df)
+
+# move FID to the first column
+rept.Jacc.df <- rept.Jacc.df[, c("FID", setdiff(names(rept.Jacc.df), "FID"))]
+head(rept.Jacc.df)
+
+# reset row names
+rownames(rept.Jacc.df) <- NULL
+
+## add island name to column title
+colnames(rept.Jacc.df) <- c("FID", rept_pres_mat_df_noZero$FID)
+head(rept.Jacc.df)
+dim(rept.Jacc.df)
+
+## melt to create a long format data frame
+rept.Jacc.melt <- reshape2::melt(rept.Jacc.df, id.vars = "FID", variable.name = "TargetFID", value.name = "jacc")
+head(rept.Jacc.melt)
+str(rept.Jacc.melt)
+
+## remove FIDs that are the same
+rept.Jacc.melt <- rept.Jacc.melt[rept.Jacc.melt$FID != rept.Jacc.melt$TargetFID, ]
+head(rept.Jacc.melt)
+
+# change FIDs and TargetIDs to integer
+rept.Jacc.melt$FID <- as.integer(rept.Jacc.melt$FID)
+rept.Jacc.melt$TargetFID <- as.integer(as.character(rept.Jacc.melt$TargetFID))
+str(rept.Jacc.melt)
+dim(rept.Jacc.melt)
+
+## remove identical pairs
+rept.Jacc.melt <- rept.Jacc.melt[!duplicated(t(apply(rept.Jacc.melt, 1, sort))), ]
+dim(rept.Jacc.melt)
+
+## cycle through island FIDs and add physical distance to data frame
+dist.vec <- rep(NA, dim(rept.Jacc.melt)[1])
+
+## find factors of number of rows in rept.Jacc.melt
+find_factors <- function(n) {
+  factors <- which(n %% 1:n == 0)
+  return(factors)
+}
+dim.factors <- find_factors(dim(rept.Jacc.melt)[1])
+dim.factors
+
+itdiv <- dim.factors[length(dim.factors)-1] # use 2nd-largest factor as the iteration divisor
+
+# creating and registering the cluster
+local.cluster <- parallel::makeCluster(
+  parallel::detectCores() - 1,
+  type = "PSOCK"
+)
+doParallel::registerDoParallel(cl = local.cluster)
+
+for (m in 1:dim(rept.Jacc.melt)[1]) {
+  FID.it.dists <- subset(isldistbtw, InputID == rept.Jacc.melt$FID[m])
+  dist.vec[m] <- FID.it.dists$Distance[which(FID.it.dists$TargetID == rept.Jacc.melt$TargetFID[m])] / 1000 # convert to km
+  if (m %% itdiv == 0) {
+    print(paste("m = ", m, " of ", dim(rept.Jacc.melt)[1], " (", round(m/dim(rept.Jacc.melt)[1]*100, 1), "%)", sep=""))
+  } # end if
+} # end m loop
+
+# stopping the cluster
+parallel::stopCluster(cl = local.cluster)
+
+## add to rept.Jacc.melt
+rept.Jacc.melt$distkm <- dist.vec
+head(rept.Jacc.melt)
+dim(rept.Jacc.melt)
+
+## plot Jaccard's index of dissimilarity against distance with ggplot2
+rept.Jacc.dist.plot <- ggplot(rept.Jacc.melt, aes(x=distkm, y=logit(jacc))) +
+  geom_point() +
+  geom_smooth(method="lm", se=T, color="blue") +
+  #scale_x_log10() +
+  xlab("straight-line distance between islands (km)") +
+  ylab("logit Jaccard's index of species dissimilarity") +
+  theme_minimal()
+rept.Jacc.dist.plot
+
+rept.Jacc.melt$ljacc <- logit(rept.Jacc.melt$jacc)
+
+# export
+setwd("~/Documents/Papers/Biogeography/Aus Isl traits/out")
+write.csv(rept.Jacc.melt, file="AUSreptJaccDist.csv", row.names=FALSE)
+
+## import from previous run
+setwd("~/Documents/Papers/Biogeography/Aus Isl traits/out")
+rept.Jacc.melt <- read.csv("AUSreptJaccDist.csv", header=T, stringsAsFactors=F)
+head(rept.Jacc.melt)
+
+## add number of species for each island in the pair
+head(rept_pres_mat_df_noZero)
+colnames(rept_pres_mat_df_noZero)
+
+# binary presence/absence
+rept_pres_mat_df_noZeroBin <- rept_pres_mat_df_noZero
+rept_pres_mat_df_noZeroBin[rept_pres_mat_df_noZeroBin > 0] <- 1
+head(rept_pres_mat_df_noZeroBin)
+
+SR <- apply(rept_pres_mat_df_noZeroBin[, -1], 1, sum) # species richness by island)
+SRdf <- data.frame(FID = rept_pres_mat_df_noZero$FID, SR = SR)
+head(SRdf)
+
+# merge to mam.Jacc.melt
+rept.Jacc.melt.SR <- merge(rept.Jacc.melt, SRdf, by.x="FID", by.y="FID", all.x=TRUE)
+rept.Jacc.melt.SR <- merge(rept.Jacc.melt.SR, SRdf, by.x="TargetFID", by.y="FID", all.x=TRUE, suffixes=c(".is1", ".is2"))
+head(rept.Jacc.melt.SR)
+
+## absolute ratio of SRs
+rept.Jacc.melt.SR$SRratio <- apply(rept.Jacc.melt.SR[,c("SR.is1","SR.is2")], MARGIN=1,
+                                 function(x) max(c(x[1],x[2])) / min(c(x[1],x[2])))
+head(rept.Jacc.melt.SR)
+
+## recalculate logit Jaccard's correcting for 0s and 1s
+rept.Jacc.melt.SR$ljacc <- ifelse(rept.Jacc.melt.SR$jacc ==0, logit(0.01), rept.Jacc.melt.SR$ljacc)
+rept.Jacc.melt.SR$ljacc <- ifelse(rept.Jacc.melt.SR$jacc ==1, logit(0.99), rept.Jacc.melt.SR$ljacc)
+head(rept.Jacc.melt.SR)
+
+## plot Jaccard's index of dissimilarity against species richness ratio
+rept.Jacc.SR.plot <- ggplot(rept.Jacc.melt.SR, aes(x=SRratio, y=jacc)) +
+  geom_point() +
+  #geom_smooth(method="lm", se=T, color="blue") +
+  scale_x_log10() +
+  xlab("absolute species richness ratio") +
+  ylab("Jaccard's index of species dissimilarity") +
+  theme_minimal()
+rept.Jacc.SR.plot
+
+## plot Jaccard's index of dissimilarity against distance with ggplot2
+rept.Jacc.dist.plot <- ggplot(rept.Jacc.melt, aes(x=distkm, y=logit(jacc))) +
+  geom_point() +
+  geom_smooth(method="lm", se=T, color="blue") +
+  #scale_x_log10() +
+  xlab("straight-line distance between islands (km)") +
+  ylab("logit Jaccard's index of species dissimilarity") +
+  theme_minimal()
+rept.Jacc.dist.plot
+
+rept.Jacc.melt$ljacc <- logit(rept.Jacc.melt$jacc)
+rept.Jacc.melt.noNA <- na.omit(rept.Jacc.melt) # remove NAs)
+
+rept.Jacc.melt.noNA <- na.omit(rept.Jacc.melt) # remove NAs)
+
+# remove infinite values
+rept.Jacc.melt.noNA <- rept.Jacc.melt.noNA[is.finite(rept.Jacc.melt.noNA$ljacc) & 
+                                             is.finite(rept.Jacc.melt.noNA$distkm), ]
+rept.Jacc.dist.fit <- lm(ljacc ~ distkm, data=rept.Jacc.melt.noNA)
+summary(rept.Jacc.dist.fit)
+head(rept.Jacc.melt.noNA)
+
+## scaled values to compare taxa
+rept.Jacc.melt.noNA$lJacc.sc <- scale(rept.Jacc.melt.noNA$ljacc, center = TRUE, scale = TRUE)
+rept.Jacc.melt.noNA$lDist.sc <- scale(rept.Jacc.melt.noNA$distkm, center = TRUE, scale = TRUE)
+rept.Jacc.dist.fit.sc <- lm(lJacc.sc ~ lDist.sc, data=rept.Jacc.melt.noNA)
+summary(rept.Jacc.dist.fit.sc)
+rept.Jacc.dist.fit.sc.summ <- summary(rept.Jacc.dist.fit.sc)
+rept.Jacc.dist.slope.sc <- coefficients(rept.Jacc.dist.fit.sc)[2]
+rept.Jacc.dist.slopeSE.sc <- rept.Jacc.dist.fit.sc.summ$coefficients[2, 2]
+
+
+
+## amphibians
+head(ausisles.amphala.spp)
+
+amph.sp.vec <- attr(table(ausisles.amphala.spp$scientific), "names")
+length(amph.sp.vec)
+
+# make a matrix of species presence/absence
+amph_pres_mat <- table(ausisles.amphala.spp$FID, ausisles.amphala.spp$scientific)
+
+# convert table to a data frame with species as columns
+amph_pres_mat_df <- as.data.frame.matrix(amph_pres_mat)
+
+# add FID as its own column (from row names)
+amph_pres_mat_df$FID <- rownames(amph_pres_mat_df)
+
+# move FID to the first column
+amph_pres_mat_df <- amph_pres_mat_df[, c("FID", setdiff(names(amph_pres_mat_df), "FID"))]
+
+# reset row names
+rownames(amph_pres_mat_df) <- NULL
+
+head(amph_pres_mat_df)
+dim(amph_pres_mat_df)
+
+## remove islands with 0 species
+amph_pres_mat_df_noZero <- amph_pres_mat_df[rowSums(amph_pres_mat_df[, -1]) > 0, ]
+dim(amph_pres_mat_df_noZero)
+
+## Jaccard's index of dissimilarity
+amph.Jacc <- vegan::vegdist(amph_pres_mat_df_noZero[, -1], method = "jaccard", binary = TRUE, upper=T, na.rm=T)
+
+# convert to a data frame
+amph.Jacc.df <- as.data.frame(as.matrix(amph.Jacc))
+
+# add FID as its own column (from row names)
+amph.Jacc.df$FID <- amph_pres_mat_df_noZero$FID
+head(amph.Jacc.df)
+
+# move FID to the first column
+amph.Jacc.df <- amph.Jacc.df[, c("FID", setdiff(names(amph.Jacc.df), "FID"))]
+head(amph.Jacc.df)
+
+# reset row names
+rownames(amph.Jacc.df) <- NULL
+
+## add island name to column title
+colnames(amph.Jacc.df) <- c("FID", amph_pres_mat_df_noZero$FID)
+head(amph.Jacc.df)
+dim(amph.Jacc.df)
+
+## melt to create a long format data frame
+amph.Jacc.melt <- reshape2::melt(amph.Jacc.df, id.vars = "FID", variable.name = "TargetFID", value.name = "jacc")
+head(amph.Jacc.melt)
+str(amph.Jacc.melt)
+
+## remove FIDs that are the same
+amph.Jacc.melt <- amph.Jacc.melt[amph.Jacc.melt$FID != amph.Jacc.melt$TargetFID, ]
+head(amph.Jacc.melt)
+
+# change FIDs and TargetIDs to integer
+amph.Jacc.melt$FID <- as.integer(amph.Jacc.melt$FID)
+amph.Jacc.melt$TargetFID <- as.integer(as.character(amph.Jacc.melt$TargetFID))
+str(amph.Jacc.melt)
+dim(amph.Jacc.melt)
+
+## remove identical pairs
+amph.Jacc.melt <- amph.Jacc.melt[!duplicated(t(apply(amph.Jacc.melt, 1, sort))), ]
+dim(amph.Jacc.melt)
+
+## cycle through island FIDs and add physical distance to data frame
+dist.vec <- rep(NA, dim(amph.Jacc.melt)[1])
+
+## find factors of number of rows in amph.Jacc.melt
+find_factors <- function(n) {
+  factors <- which(n %% 1:n == 0)
+  return(factors)
+}
+dim.factors <- find_factors(dim(amph.Jacc.melt)[1])
+dim.factors
+
+itdiv <- dim.factors[length(dim.factors)-1] # use 2nd-largest factor as the iteration divisor
+
+# creating and registering the cluster
+local.cluster <- parallel::makeCluster(
+  parallel::detectCores() - 1,
+  type = "PSOCK"
+)
+doParallel::registerDoParallel(cl = local.cluster)
+
+for (m in 1:dim(amph.Jacc.melt)[1]) {
+  FID.it.dists <- subset(isldistbtw, InputID == amph.Jacc.melt$FID[m])
+  dist.vec[m] <- FID.it.dists$Distance[which(FID.it.dists$TargetID == amph.Jacc.melt$TargetFID[m])] / 1000 # convert to km
+  if (m %% itdiv == 0) {
+    print(paste("m = ", m, " of ", dim(amph.Jacc.melt)[1], " (", round(m/dim(amph.Jacc.melt)[1]*100, 1), "%)", sep=""))
+  } # end if
+} # end m loop
+
+# stopping the cluster
+parallel::stopCluster(cl = local.cluster)
+
+## add to amph.Jacc.melt
+amph.Jacc.melt$distkm <- dist.vec
+head(amph.Jacc.melt)
+dim(amph.Jacc.melt)
+
+## plot Jaccard's index of dissimilarity against distance with ggplot2
+amph.Jacc.dist.plot <- ggplot(amph.Jacc.melt, aes(x=distkm, y=logit(jacc))) +
+  geom_point() +
+  geom_smooth(method="lm", se=T, color="blue") +
+  #scale_x_log10() +
+  xlab("straight-line distance between islands (km)") +
+  ylab("logit Jaccard's index of species dissimilarity") +
+  theme_minimal()
+amph.Jacc.dist.plot
+
+amph.Jacc.melt$ljacc <- logit(amph.Jacc.melt$jacc)
+
+# export
+setwd("~/Documents/Papers/Biogeography/Aus Isl traits/out")
+write.csv(amph.Jacc.melt, file="AUSamphJaccDist.csv", row.names=FALSE)
+
+## import from previous run
+setwd("~/Documents/Papers/Biogeography/Aus Isl traits/out")
+amph.Jacc.melt <- read.csv("AUSamphJaccDist.csv", header=T, stringsAsFactors=F)
+head(amph.Jacc.melt)
+
+## add number of species for each island in the pair
+head(amph_pres_mat_df_noZero)
+colnames(amph_pres_mat_df_noZero)
+
+# binary presence/absence
+amph_pres_mat_df_noZeroBin <- amph_pres_mat_df_noZero
+amph_pres_mat_df_noZeroBin[amph_pres_mat_df_noZeroBin > 0] <- 1
+head(amph_pres_mat_df_noZeroBin)
+
+SR <- apply(amph_pres_mat_df_noZeroBin[, -1], 1, sum) # species richness by island)
+SRdf <- data.frame(FID = amph_pres_mat_df_noZero$FID, SR = SR)
+head(SRdf)
+
+# merge to mam.Jacc.melt
+amph.Jacc.melt.SR <- merge(amph.Jacc.melt, SRdf, by.x="FID", by.y="FID", all.x=TRUE)
+amph.Jacc.melt.SR <- merge(amph.Jacc.melt.SR, SRdf, by.x="TargetFID", by.y="FID", all.x=TRUE, suffixes=c(".is1", ".is2"))
+head(amph.Jacc.melt.SR)
+
+## absolute ratio of SRs
+amph.Jacc.melt.SR$SRratio <- apply(amph.Jacc.melt.SR[,c("SR.is1","SR.is2")], MARGIN=1,
+                                   function(x) max(c(x[1],x[2])) / min(c(x[1],x[2])))
+head(amph.Jacc.melt.SR)
+
+## recalculate logit Jaccard's correcting for 0s and 1s
+amph.Jacc.melt.SR$ljacc <- ifelse(amph.Jacc.melt.SR$jacc ==0, logit(0.01), amph.Jacc.melt.SR$ljacc)
+amph.Jacc.melt.SR$ljacc <- ifelse(amph.Jacc.melt.SR$jacc ==1, logit(0.99), amph.Jacc.melt.SR$ljacc)
+head(amph.Jacc.melt.SR)
+
+## plot Jaccard's index of dissimilarity against species richness ratio
+amph.Jacc.SR.plot <- ggplot(amph.Jacc.melt.SR, aes(x=SRratio, y=jacc)) +
+  geom_point() +
+  #geom_smooth(method="lm", se=T, color="blue") +
+  scale_x_log10() +
+  xlab("absolute species richness ratio") +
+  ylab("Jaccard's index of species dissimilarity") +
+  theme_minimal()
+amph.Jacc.SR.plot
+
+## plot Jaccard's index of dissimilarity against distance with ggplot2
+amph.Jacc.dist.plot <- ggplot(amph.Jacc.melt, aes(x=distkm, y=logit(jacc))) +
+  geom_point() +
+  geom_smooth(method="lm", se=T, color="blue") +
+  #scale_x_log10() +
+  xlab("straight-line distance between islands (km)") +
+  ylab("logit Jaccard's index of species dissimilarity") +
+  theme_minimal()
+amph.Jacc.dist.plot
+
+amph.Jacc.melt$ljacc <- logit(amph.Jacc.melt$jacc)
+amph.Jacc.melt.noNA <- na.omit(amph.Jacc.melt) # remove NAs)
+
+# remove infinite values
+amph.Jacc.melt.noNA <- amph.Jacc.melt.noNA[is.finite(amph.Jacc.melt.noNA$ljacc) & 
+                                           is.finite(amph.Jacc.melt.noNA$distkm), ]
+amph.Jacc.dist.fit <- lm(ljacc ~ distkm, data=amph.Jacc.melt.noNA)
+summary(amph.Jacc.dist.fit)
+head(amph.Jacc.melt.noNA)
+
+## scaled values to compare taxa
+amph.Jacc.melt.noNA$lJacc.sc <- scale(amph.Jacc.melt.noNA$ljacc, center = TRUE, scale = TRUE)
+amph.Jacc.melt.noNA$lDist.sc <- scale(amph.Jacc.melt.noNA$distkm, center = TRUE, scale = TRUE)
+amph.Jacc.dist.fit.sc <- lm(lJacc.sc ~ lDist.sc, data=amph.Jacc.melt.noNA)
+summary(amph.Jacc.dist.fit.sc)
+amph.Jacc.dist.fit.sc.summ <- summary(amph.Jacc.dist.fit.sc)
+amph.Jacc.dist.slope.sc <- coefficients(amph.Jacc.dist.fit.sc)[2]
+amph.Jacc.dist.slopeSE.sc <- amph.Jacc.dist.fit.sc.summ$coefficients[2, 2]
+
+
+## compare standardised slopes per taxon
+tax.slopes.sc <- c(mam.Jacc.dist.slope.sc, av.Jacc.dist.slope.sc,
+                   rept.Jacc.dist.slope.sc, amph.Jacc.dist.slope.sc)
+tax.slopesSE.sc <- c(mam.Jacc.dist.slopeSE.sc, av.Jacc.dist.slopeSE.sc,
+                   rept.Jacc.dist.slopeSE.sc, amph.Jacc.dist.slopeSE.sc)
+tax.n <- c(dim(mam.Jacc.melt)[1], dim(av.Jacc.melt)[1],
+           dim(rept.Jacc.melt)[1], dim(amph.Jacc.melt)[1])
+tax.slopes.df <- data.frame(taxon=c("mammals", "birds", "reptiles", "amphibians"),
+                            n=tax.n,
+                            slope=tax.slopes.sc,
+                            slopeSE=tax.slopesSE.sc)
+head(tax.slopes.df)
+
+# plot
+tax.slopes.plot <- ggplot(tax.slopes.df, aes(x=taxon, y=slope)) +
+  geom_bar(stat="identity", fill="lightblue") +
+  geom_errorbar(aes(ymin=slope-slopeSE, ymax=slope+slopeSE), width=0.2) +
+  xlab("taxon") +
+  ylab("standardised slope of Jaccard's index vs. distance") +
+  theme_minimal()
+tax.slopes.plot
+
+
+##################################
+## trait diversity and turnover ##
+##################################
+
+## mammals
+
+# make a list of unique species and traits
+sp_traits <- ausisles.mamala.traits
+sp_traits <- sp_traits[,!names(sp_traits) %in% c("FID","X","Family","Genus","Species","Introduced..y.n.")]
+sp_traits <- unique(sp_traits)
+
+# check distributions of the traits being used - transform if skewed
+hist(sp_traits$Body.mass_Mean..g.) # needs to be log transformed (skewed) and renamed logBodyMass (or something like that)
+sp_traits$Log_Body_mass <- log(sp_traits$Body.mass_Mean..g.)
+hist(sp_traits$Log_Body_mass)
+sp_traits$Body.mass_Mean..g. <- NULL
+
+hist(sp_traits$Total.body.Length_Mean..mm.) # needs to be log transformed (skewed) and renamed log...
+sp_traits$Log_TL <- log(sp_traits$Total.body.Length_Mean..mm.)
+hist(sp_traits$Log_TL)
+sp_traits$Total.body.Length_Mean..mm. <- NULL
+
+hist(sp_traits$SVL_Mean..mm.)
+sp_traits$Log_SVL <- log(sp_traits$SVL_Mean..mm.)
+hist(sp_traits$Log_SVL)
+sp_traits$SVL_Mean..mm. <- NULL
+
+hist(sp_traits$Longevity..days.)
+sp_traits$Log_longevity <- log((sp_traits$Longevity..days.))
+hist(sp_traits$Log_longevity)
+sp_traits$Longevity..days. <- NULL
+
+hist(sp_traits$Gestation.length..days.)
+sp_traits$Log_Gestation_length <- log(sp_traits$Gestation.length..days.)
+hist(sp_traits$Log_Gestation_length)
+sp_traits$Gestation.length..days. <- NULL
+
+hist(sp_traits$Litter.clutch.size)
+hist(log(sp_traits$Litter.clutch.size)) #still skewed but a slight improvement
+sp_traits$Log_clutch_size <- log(sp_traits$Litter.clutch.size)
+sp_traits$Litter.clutch.size <- NULL
+
+hist(sp_traits$Litters.clutches.per.year)
+hist(log(sp_traits$Litters.clutches.per.year))
+sp_traits$Log_litters_yr <- log(sp_traits$Litters.clutches.per.year)
+sp_traits$Litters.clutches.per.year <- NULL
+
+hist(sp_traits$Weaning.age..days..)
+hist(log(sp_traits$Weaning.age..days..))
+sp_traits$Log_weaning_age <- log(sp_traits$Weaning.age..days..)
+sp_traits$Weaning.age..days.. <- NULL
+
+hist(sp_traits$trophic_level)
+
+# log transform days to sexual maturity because it shows a log/log relationship with body size
+hist(sp_traits$Sexual.maturity..days..)
+sp_traits$Log_Sexual_maturity_days <- log(sp_traits$Sexual.maturity..days..)
+sp_traits$Sexual.maturity..days.. <- NULL
+
+hist(sp_traits$brain_mass_g)
+hist(log(sp_traits$brain_mass_g))
+sp_traits$Log_brain_mass <- log(sp_traits$brain_mass_g)
+sp_traits$brain_mass_g <- NULL
+
+colnames(sp_traits)
+str(sp_traits)
+
+# factors to factor format
+sp_traits$Sociality <- as.factor(sp_traits$Sociality)
+sp_traits$Plant..0.1. <- as.factor(sp_traits$Plant..0.1.)
+sp_traits$Terrestrial.vertebrate..0.1. <- as.factor(sp_traits$Terrestrial.vertebrate..0.1.)
+sp_traits$Fish..0.1. <- as.factor(sp_traits$Fish..0.1.)
+sp_traits$Invertebrate..0.1. <- as.factor(sp_traits$Invertebrate..0.1.)
+sp_traits$Carrion..0.1. <- as.factor(sp_traits$Carrion..0.1.)
+sp_traits$DigitsWebbed <- as.factor(sp_traits$DigitsWebbed)
+sp_traits$DigitsClaws <- as.factor(sp_traits$DigitsClaws)
+sp_traits$DigitsFlippers <- as.factor(sp_traits$DigitsFlippers)
+sp_traits$DigitsHooves <- as.factor(sp_traits$DigitsHooves)
+sp_traits$LocoAquatic <- as.factor(sp_traits$LocoAquatic)
+sp_traits$LocoArboreal <- as.factor(sp_traits$LocoArboreal)
+sp_traits$LocoFossorial <- as.factor(sp_traits$LocoFossorial)
+sp_traits$LocoGliding <- as.factor(sp_traits$LocoGliding)
+sp_traits$LocoCursorial <- as.factor(sp_traits$LocoCursorial)
+sp_traits$LocoSaltation <- as.factor(sp_traits$LocoSaltation)
+sp_traits$LocoTerrestrial <- as.factor(sp_traits$LocoTerrestrial)
+sp_traits$day_active <- as.factor(sp_traits$day_active)
+sp_traits$night_active <- as.factor(sp_traits$night_active)
+sp_traits$crepuscular_active <- as.factor(sp_traits$crepuscular_active)
+sp_traits$niche_aerial <- as.factor(sp_traits$niche_aerial)
+sp_traits$niche_arboreal <- as.factor(sp_traits$niche_arboreal)
+sp_traits$niche_ground <- as.factor(sp_traits$niche_ground)
+sp_traits$niche_marine <- as.factor(sp_traits$niche_marine)
+sp_traits$niche_scansorial <- as.factor(sp_traits$niche_scansorial)
+str(sp_traits)
+
+dim(sp_traits)
+
+sp_traits$scientific
+
+# check for NAs
+na_counts <- sapply(sp_traits, function(x) sum(is.na(x)))
+na_counts
+
+# trait type data frame
+tt <- data.frame(trait_name = names(sp_traits), trait_type=NA)
+
+# fix the trait_type column
+tt$trait_type[tt$trait_name %in% c("Sociality")] <- "N"
+tt$trait_type[tt$trait_name %in% c("Plant..0.1.","Terrestrial.vertebrate..0.1.","Fish..0.1.",
+                                   "Invertebrate..0.1.","Carrion..0.1.",
+                                   "DigitsWebbed","DigitsClaws","DigitsFlippers","DigitsHooves",
+                                   "LocoAquatic","LocoArboreal","LocoFossorial","LocoGliding",
+                                   "LocoCursorial","LocoSaltation","LocoTerrestrial",
+                                   "day_active","night_active","crepuscular_active",
+                                   "niche_aerial","niche_arboreal","niche_ground","niche_marine",
+                                   "niche_scansorial")] <- "F"
+tt$trait_type[tt$trait_name %in% c("Total.body.Length_Mean..mm.","Log_Sexual_maturity_days","trophic_level",
+                                   "Log_Body_mass","Log_TL","Log_SVL","Log_longevity","Log_Gestation_length",
+                                   "Log_clutch_size","Log_litters_yr","Log_weaning_age","Log_brain_mass")] <- "Q"
+# add the fuzzy column
+tt$fuzzy_name[tt$trait_name %in% c("Plant..0.1.","Terrestrial.vertebrate..0.1.","Fish..0.1.",
+                                   "Invertebrate..0.1.","Carrion..0.1.")] <- "diet"
+tt$fuzzy_name[tt$trait_name %in% c("DigitsWebbed","DigitsClaws","DigitsFlippers","DigitsHooves")] <- "digits"
+tt$fuzzy_name[tt$trait_name %in% c("LocoAquatic","LocoArboreal","LocoFossorial","LocoGliding",
+                                   "LocoCursorial","LocoSaltation","LocoTerrestrial")] <- "locomotion"
+tt$fuzzy_name[tt$trait_name %in% c("day_active","night_active","crepuscular_active")] <- "activity_time"
+tt$fuzzy_name[tt$trait_name %in% c("niche_aerial","niche_arboreal","niche_ground","niche_marine",
+                                   "niche_scansorial")] <- "niche"
+tt$fuzzy_name <- ifelse(is.na(tt$fuzzy_name), tt$trait_name, tt$fuzzy_name)
+
+# remove non-trait rows  
+tt <- tt[!tt$trait_name %in% c("scientific", "Limbs"),]
+
+# species as row name in sp_traits
+row.names(sp_traits) <- sp_traits$scientific
+sp_traits$scientific <- NULL
+
+# remove limbs column - they all have four
+sp_traits$Limbs <- NULL
+
+# format data in sp_traits. mFD required particular formatting
+# loop over each trait defined in tt
+for (i in seq_len(nrow(tt))) {
+  trait <- tt$trait_name[i]
+  type <- tt$trait_type[i]
+  
+  if (trait %in% colnames(sp_traits)) {
+    if (type == "N") {
+      sp_traits[[trait]] <- as.factor(sp_traits[[trait]])
+    } else if (type == "Q" || type == "F") {
+      sp_traits[[trait]] <- as.numeric(sp_traits[[trait]])
+    } else {
+      warning(paste("unknown trait type for", trait))
+    }
+  } else {
+    warning(paste("Trait", trait, "not found in sp_traits"))
+  }
+}
+
+# remove fuzzy name for non-fuzzy columns
+tt$fuzzy_name <- ifelse(tt$fuzzy_name%in%c("diet","digits","locomotion","activity_time","niche"),tt$fuzzy_name, NA )
+
+# species traits summary:
+traits_summ <- mFD::sp.tr.summary(
+  tr_cat     = tt,   
+  sp_tr      = sp_traits, 
+  stop_if_NA = TRUE)
+traits_summ
+
+## make list of mammal communities by island (FID)
+ausisles.mamala.traits.list <- split(ausisles.mamala.traits, ausisles.mamala.traits$FID)
+# View(ausisles.mamala.traits.list[[which.max(sapply(ausisles.mamala.traits.list, nrow))]]) # view the island with the most records
+
+# make a presence absence matrix with row = FID and colname = species
+combined_unique <- unique(ausisles.mamala.traits[, c("FID", "scientific")])
+island_pres <- table(combined_unique$FID, combined_unique$scientific)
+
+# convert table to a data frame with species as columns
+island_pres_df <- as.data.frame.matrix(island_pres)
+
+# add FID as its own column (from row names)
+island_pres_df$FID <- rownames(island_pres_df)
+
+# move FID to the first column
+island_pres_df <- island_pres_df[, c("FID", setdiff(names(island_pres_df), "FID"))]
+
+# reset row names
+rownames(island_pres_df) <- NULL
+head(island_pres_df)
+
+# summary of the assemblages * species dataframe:
+island_pres_mat <- island_pres_df
+row.names(island_pres_mat) <- island_pres_mat$FID
+island_pres_mat$FID <- NULL
+island_pres_mat[] <- lapply(island_pres_mat, as.numeric)
+island_pres_mat <- as.matrix(island_pres_mat)
+
+isl_summ <- mFD::asb.sp.summary(asb_sp_w = island_pres_mat)
+isl_summ$"asb_sp_richn" # sp richness by island (non-zero only)
+
+# remove variables with no variation
+sp_traits$DigitsFlippers <- NULL
+sp_traits$DigitsHooves <- NULL  # can change this if invasives are added
+sp_traits$LocoGliding <- NULL
+sp_traits$LocoSaltation <- NULL
+sp_traits$niche_marine <- NULL
+sp_traits$niche_scansorial <- NULL
+
+#remove redundant variable
+sp_traits$Log_SVL <- NULL
+
+# Check which are highly correlate with body mass
+nums <- c("Log_Sexual_maturity_days", "trophic_level", "Log_Body_mass", "Log_TL",  "Log_longevity",
+          "Log_Gestation_length", "Log_clutch_size", "Log_litters_yr", "Log_weaning_age", "Log_brain_mass")
+
+# TL, longevity, weaning age, and brain mass are all highly correlated (>0.6) with mass. Use residuals.
+sp_traits$Log_TLResid <- resid(lm(sp_traits$Log_Body_mass~sp_traits$Log_TL))
+sp_traits$Log_TL <- NULL
+sp_traits$Log_LongevityResid <- resid(lm(sp_traits$Log_Body_mass~sp_traits$Log_longevity))
+sp_traits$Log_longevity <- NULL
+sp_traits$Log_WeaningAgeResid <- resid(lm(sp_traits$Log_Body_mass~sp_traits$Log_weaning_age))
+sp_traits$Log_weaning_age <- NULL
+sp_traits$Log_BrainMassResid <- resid(lm(sp_traits$Log_Body_mass~sp_traits$Log_brain_mass))
+sp_traits$Log_brain_mass <- NULL
+
+# fix some names in tt
+tt <- tt[!tt$trait_name%in%c("DigitsFlippers","DigitsHooves","LocoGliding","LocoSaltation","niche_marine","niche_scansorial","Log_SVL"),]
+tt$trait_name[tt$trait_name=="Log_TL"] <- "Log_TLResid"
+tt$trait_name[tt$trait_name=="Log_longevity"] <- "Log_LongevityResid"
+tt$trait_name[tt$trait_name=="Log_weaning_age"] <- "Log_WeaningAgeResid"
+tt$trait_name[tt$trait_name=="Log_brain_mass"] <- "Log_BrainMassResid"
+
+# cut trait type df back to traits in sp_traits
+tt <- tt[tt$trait_name%in%names(sp_traits),]
+
+# reorder rows to match cols in sp_traits
+tt <- tt[match(names(sp_traits), tt$trait_name), ]
+
+sp_dist <- mFD::funct.dist(  # might want to change w.type
+  sp_tr         = sp_traits,
+  tr_cat        = tt,
+  metric        = "gower",
+  scale_euclid  = "scale_center",
+  ordinal_var   = "classic",
+  weight_type   = "equal",
+  stop_if_NA    = TRUE)
+
+tt$trait_name
+sp_traits
+
+## reformat trait matrix to a data.frame where islands are repeated in rows, and species composition listed in rows
+island_pres_df_t <- island_pres_mat %>%
+  as.data.frame() %>%
+  rownames_to_column("FID") %>%
+  pivot_longer(cols = -FID, 
+               names_to = "species", 
+               values_to = "presence")
+head(island_pres_df_t)
+
+# filter to only present species
+island_pres_df_t1 <- island_pres_df_t[island_pres_df_t$presence == 1, ]
+head(island_pres_df_t1)
+
+# transform into wide format
+presence_matrix <- island_pres_df[,-1]
+row.names(presence_matrix) <- island_pres_df$FID
+head(presence_matrix)
+
+## remove islands (FID) with < 4 species
+presence_matge4 <- presence_matrix[rowSums(presence_matrix) >= 4, ]
+
+trait_det <- tt
+tt$trait_weight <- 1
+trait_det
+traits <- lapply(sp_traits, function(x) if(class(x) == "character") as.factor(x) else x)
+traits <- as.data.frame(traits)
+rownames(traits) <- rownames(sp_traits)
+head(traits)
+
+# check content of the data frames
+sp.tr.summary(sp_tr = traits, tr_cat = trait_det)
+
+## get distances using gawdis
+GD_all <- gawdis(traits, w.type='optimized') # no issue with negative weights, but still have unbalanced distributions for some traits
+attr(GD_all,"correls") # contributions are equal
+attr(GD_all,"weights")
+
+# compute mPCoA and assess quality
+# compute multidimensional functional spaces (PCoA) 
+qual <- quality.fspaces(sp_dist = GD_all, fdendro = "average", maxdim_pcoa = 11,
+                        deviation_weighting = c("absolute", "squared"), fdist_scaling = c(TRUE, FALSE)) 
+
+# position of species
+sp_coords <- qual$details_fspaces$sp_pc_coord
+
+# pull rows out for each assemblage using presence_matrix & sp_coords or spco
+# initialise empty list to store data frames for each FID
+FID_data_frames1 <- list()
+
+# loop through each FID in presence matrix
+for (FID in rownames(presence_matge4)) {
+  
+  # identify species present at this FID
+  species_present <- colnames(presence_matge4)[presence_matge4[FID, ] == 1]
+  
+  # extract rows for these species from spco1
+  FID_df <- sp_coords[species_present, ]
+  
+  # add new data frame to list, named by FID
+  FID_data_frames1[[FID]] <- FID_df
+}
+
+# use first 3 PCoAs to build hypervolumes, get average bandwidths for each axis
+# and then set as fixed bandwidths (so same are used for each assemblage)
+# PCoA axes roughly Normally distributed, so use Guassian method
+nPCoA <- 3
+start_time <- Sys.time()
+hvsprep <- lapply(FID_data_frames1, function(x){x <- x[,1:nPCoA]})
+hvs1 <- lapply(hvsprep, hypervolume_gaussian)
+end_time <- Sys.time()
+end_time - start_time
+
+# compare hypervolumes
+# initialise an empty data frame
+rdf <- data.frame(FID=character(), vol=numeric(), stringsAsFactors=FALSE)
+
+# loop through each hypervolume in hvs
+for(i in 1:length(hvs1)) {
+  
+  # append new row to rdf
+  rdf <- rbind(rdf, data.frame(FID=names(hvs1)[i], vol=hvs1[[i]]@Volume, stringsAsFactors=FALSE))
+  
+} # dissimilar because different bandwidths used
+head(rdf)
+
+# loop through each hypervolume in hvs
+bandw <- data.frame(FID=character(), bw1=numeric(), bw2=numeric(), bw3=numeric(), stringsAsFactors=FALSE)
+
+for(i in 1:length(hvs1)) {
+  
+  # append a new row to rdf
+  bandw <- rbind(bandw, data.frame(FID=names(hvs1)[i], bw1=hvs1[[i]]@Parameters$kde.bandwidth[1],
+                                   bw2=hvs1[[i]]@Parameters$kde.bandwidth[2], bw3=hvs1[[i]]@Parameters$kde.bandwidth[3],
+                                   stringsAsFactors=FALSE))
+}
+head(bandw)
+mns <- colSums(bandw[,2:4])/dim(bandw)[1]
+
+# recalculate hvs with specified bandwidths
+bandwidths_fixed <- estimate_bandwidth(hvsprep[[1]], method="fixed", value=mns)
+hvs <- hypervolume_gaussian(hvsprep[[1]], kde.bandwidth=bandwidths_fixed)
+
+start_time <- Sys.time()
+hvsprep <- lapply(FID_data_frames1, function(x){x <- x[, 1:nPCoA]})
+bandwidths_fixed <- lapply(hvsprep, function(x) {x <- estimate_bandwidth(x, method="fixed", value=mns)})
+
+hvs <- list()
+for(i in 1:length(hvsprep)){
+  hvs[[i]] <- hypervolume_gaussian(hvsprep[[i]], kde.bandwidth=bandwidths_fixed[[i]])
+}
+names(hvs) <- names(hvsprep)
+end_time <- Sys.time()
+end_time - start_time
+
+setwd("~/Documents/Papers/Biogeography/Aus Isl traits/out")
+saveRDS(hvs, "mamhvs.rds")
+saveRDS(hvsprep, "mamhvsprep.rds")
+
+hvs <- readRDS("mamhvs.rds")
+hvsprep <- readRDS("mamhvsprep.rds")
+
+# loop through each hypervolume in hvs
+vols <- data.frame(FID=character(), vol=numeric(), stringsAsFactors=FALSE)
+
+for(i in 1:length(hvs)) {
+  # append a new row to rdf
+  vols <- rbind(vols, data.frame(FID=names(hvsprep)[i], vol=hvs[[i]]@Volume, stringsAsFactors=FALSE))
+}
+
+# distances between all centroids
+hypervolume_distance <- combn(names(hvs), 2, function(pairNames) {
+  hv1 <- hvs[[pairNames[1]]]
+  hv2 <- hvs[[pairNames[2]]]
+  distance <- hypervolume_distance(hv1, hv2,type="centroid")
+  list(pair = pairNames, distance = distance)
+}, simplify = FALSE)
+
+# turn into a data frame
+# initialize an empty matrix
+n <- length(hvs) # Number of hypervolumes
+distance_matrix <- matrix(NA, nrow = n, ncol = n)
+rownames(distance_matrix) <- names(hvs)
+colnames(distance_matrix) <- names(hvs)
+
+# fill matrix with distances
+for(item in hypervolume_distance) {
+  pair <- item$pair
+  distance <- item$distance
+  distance_matrix[pair[1], pair[2]] <- distance
+  distance_matrix[pair[2], pair[1]] <- distance # assuming distance is symmetric
+}
+# convert to data frame
+distance_df <- as.data.frame(distance_matrix)
+dim(distance_df)
+
+distance_df$RowName <- rownames(distance_df)
+
+# use melt and specify RowName as the id variable
+distance_long <- melt(distance_df, id.vars = "RowName", variable.name = "ColumnName", value.name = "Distance")
+
+# rename columns for clarity
+colnames(distance_long) <- c("Row", "Column", "Distance")
+distance_long$Column <- as.character(distance_long$Column)
+
+
+## melt to create a long format data frame
+head(distance_matrix)
+str(distance_matrix)
+
+# Set variable names
+melt_correlation_matrix <- function(corr_matrix, 
+                                    include_diagonal = FALSE,
+                                    upper_only = TRUE,
+                                    lower_threshold = NULL,
+                                    upper_threshold = NULL,
+                                    abs_threshold = NULL,
+                                    var_names = NULL) {
+  
+  # Convert to matrix if it's a data frame
+  if (is.data.frame(corr_matrix)) {
+    corr_matrix <- as.matrix(corr_matrix)
+  }
+  
+  # Set variable names
+  if (is.null(var_names)) {
+    if (is.null(rownames(corr_matrix))) {
+      var_names <- paste0("var_", 1:nrow(corr_matrix))
+    } else {
+      var_names <- rownames(corr_matrix)
+    }
+  }
+  
+  rownames(corr_matrix) <- var_names
+  colnames(corr_matrix) <- var_names
+  
+  # Convert to data frame and add rownames as a column
+  corr_df <- corr_matrix %>%
+    as.data.frame() %>%
+    rownames_to_column(var = "var1")
+  
+  # Melt the correlation matrix
+  melted <- corr_df %>%
+    pivot_longer(cols = -var1, 
+                 names_to = "var2", 
+                 values_to = "correlation")
+  
+  # Remove self-correlations (diagonal) if requested
+  if (!include_diagonal) {
+    melted <- melted %>%
+      filter(var1 != var2)
+  }
+  
+  # Keep only upper triangle to avoid duplicates if requested
+  if (upper_only && !include_diagonal) {
+    # Create factor levels to maintain order
+    var_levels <- var_names
+    melted <- melted %>%
+      mutate(var1 = factor(var1, levels = var_levels),
+             var2 = factor(var2, levels = var_levels)) %>%
+      filter(as.numeric(var1) < as.numeric(var2)) %>%
+      mutate(var1 = as.character(var1),
+             var2 = as.character(var2))
+  }
+  
+  # Apply filtering thresholds
+  if (!is.null(lower_threshold)) {
+    melted <- melted %>%
+      filter(correlation >= lower_threshold)
+  }
+  
+  if (!is.null(upper_threshold)) {
+    melted <- melted %>%
+      filter(correlation <= upper_threshold)
+  }
+  
+  if (!is.null(abs_threshold)) {
+    melted <- melted %>%
+      filter(abs(correlation) >= abs_threshold)
+  }
+  
+  # Sort by absolute correlation (strongest first)
+  melted <- melted %>%
+    arrange(desc(abs(correlation)))
+  
+  return(melted)
+}
+
+distance_df_melt <- melt_correlation_matrix(distance_df, include_diagonal=FALSE, upper_only=TRUE)
+head(distance_df_melt)
+head(mam.Jacc.melt)
+str(mam.Jacc.melt)
+colnames(distance_df_melt) <- c("TargetFID", "FID", "hvcentroiddist")
+head(distance_df_melt)
+distance_df_melt$FID <- as.integer(as.character(distance_df_melt$FID))
+distance_df_melt$TargetFID <- as.integer(as.character(distance_df_melt$TargetFID))
+head(distance_df_melt)
+
+## test
+which(mam.Jacc.melt$FID==59857 & mam.Jacc.melt$TargetFID==57662)
+
+## merge with mam.Jacc.melt
+mam.Jacc.melt.hv <- merge(mam.Jacc.melt, distance_df_melt, by=c("FID","TargetFID"), all.x=T)
+head(mam.Jacc.melt.hv)
+
+## remove rows with NA hvcentroiddist
+mam.Jacc.melt.hv <- mam.Jacc.melt.hv[!is.na(mam.Jacc.melt.hv$hvcentroiddist), ]
+dim(mam.Jacc.melt.hv)
+head(mam.Jacc.melt.hv)
+
+## plot hvcentroid distance against distance with ggplot2
+mam.hvcentdist.dist.plot <- ggplot(mam.Jacc.melt.hv, aes(x=distkm, y=logit(hvcentroiddist))) +
+  geom_point() +
+  geom_smooth(method="lm", se=T, color="blue") +
+  #scale_x_log10() +
+  xlab("straight-line distance between islands (km)") +
+  ylab("logit distance between trait centroids") +
+  theme_minimal()
+mam.hvcentdist.dist.plot
+
+mam.hvcentdist.dist.fit <- lm(logit(hvcentroiddist) ~ distkm, data=mam.Jacc.melt.hv)
+summary(mam.hvcentdist.dist.fit)
+
+## recalculate logit Jaccard's correcting for 0s and 1s
+mam.Jacc.melt.hv$ljacc <- ifelse(mam.Jacc.melt.hv$jacc ==0, logit(0.01), mam.Jacc.melt.hv$ljacc)
+mam.Jacc.melt.hv$ljacc <- ifelse(mam.Jacc.melt.hv$jacc ==1, logit(0.99), mam.Jacc.melt.hv$ljacc)
+head(mam.Jacc.melt.hv)
+
+## plot hvcentroid distance against Jaccard SR with ggplot2
+mam.hvcentdist.jacc.plot <- ggplot(mam.Jacc.melt.hv, aes(x=ljacc, y=logit(hvcentroiddist))) +
+  geom_point() +
+  geom_smooth(method="lm", se=T, color="blue") +
+  #scale_x_log10() +
+  xlab("logit Jaccard's index of species dissimilarity") +
+  ylab("logit distance between trait centroids") +
+  theme_minimal()
+mam.hvcentdist.jacc.plot
+
+mam.hvcentdist.jacc.fit <- lm(logit(hvcentroiddist) ~ jacc, data=mam.Jacc.melt.hv)
+summary(mam.hvcentdist.jacc.fit)
+
+
+## overlap
+names(hvs)
+overlap_stats_list <- combn(names(hvs), 2, simplify = FALSE, FUN = function(pairNames) {
+  hv1 <- hvs[[pairNames[1]]]
+  hv2 <- hvs[[pairNames[2]]]
+  
+  # create hypervolume set 
+  hv_set <- hypervolume_set(hv1, hv2, check.memory = FALSE)
+  
+  # calculate overlap statistics for set
+  set_overlap_stats <- hypervolume_overlap_statistics(hv_set)
+  
+  # name each item in list based on names of hypervolumes being compared
+  list_name <- paste(pairNames[1], pairNames[2], sep = "_vs_")
+  
+  # return named list for this pair's overlap statistics
+  setNames(list(set_overlap_stats), list_name)
+})
+
+setwd("~/Documents/Papers/Biogeography/Aus Isl traits/out")
+saveRDS(overlap_stats_list,"mam_overlap_stats_list.RDS")
+
+# turn into a data frame
+unList <- function(x){
+  x <- c(names(x),unlist(x))
+  return(x)
+}
+overL <- lapply(overlap_stats_list, unList)
+overL <- data.frame(do.call("rbind",overL))
+names(overL) <- c("comparison","jaccard","sorensen","frac_unique_1","frac_unique_2")
+
+# split comparison column
+split_comparison <- strsplit(overL$comparison, "_vs_")
+overL$Place1 <- sapply(split_comparison, `[`, 1)  # extract first part of each split
+overL$Place2 <- sapply(split_comparison, `[`, 2)  # extract second part of each split
+overL$comparison <- NULL
+jac <- overL[,names(overL) %in% c("jaccard","Place1","Place2")]
+jac$jaccard <- as.numeric(jac$jaccard)
+jac2 <- jac[,c("jaccard","Place2","Place1")]
+names(jac2) <- c("jaccard","Place1","Place2")
+jac <- rbind(jac,jac2)
+
+jaccard_matrix <- xtabs(jaccard ~ Place2 + Place1, data = jac)
+jaccard_matrix <- matrix(data = as.vector(jaccard_matrix), 
+                         nrow = nrow(jaccard_matrix), 
+                         byrow = FALSE, 
+                         dimnames = dimnames(jaccard_matrix))
+
+jac_df <- as.data.frame(jaccard_matrix)
+jac_long <- melt(jaccard_matrix, id.vars = "RowName", variable.name = "ColumnName", value.name = "jaccard")
+
+setwd("~/Documents/Papers/Biogeography/Aus Isl traits/out")
+saveRDS(jac_long, "mam_jac_long.rds")
+
+distance_cut <- distance_long
+names(distance_cut)[names(distance_cut)==c("Row","Column","Distance")] <- c("Place1","Place2","Distance")
+distance_cut <- half_cut(distance_cut)
+names(distance_cut)[names(distance_cut)==c("Place1","Place2","Distance")] <- c("Row","Column","Distance")
+
+# Add the volumes of different communities to the overlap data
+jdf <- merge(overL, vols, by.x = "Place1", by.y = "FID", all.x=T)
+names(jdf)[names(jdf)=="vol"] <- "vol_Place1"
+
+jdf <- merge(jdf, vols, by.x = "Place2", by.y = "FID", all.x=T)
+names(jdf)[names(jdf)=="vol"] <- "vol_Place2"
+head(jdf)
+
+# comparisons in all directions
+jdf2 <- jdf[,names(jdf) %in% c("Place2","Place1", "jaccard", "sorensen", "frac_unique_1", "frac_unique_2", "vol_Place1", "vol_Place2")]
+names(jdf2) <- c("Place1","Place2", "jaccard", "sorensen", "frac_unique_1", "frac_unique_2", "vol_Place1", "vol_Place2")
+jdf <- rbind(jdf,jdf2)
+head(jdf)
+
+# convert columns that need to be numeric
+jdf <- jdf %>% mutate(across(-c(Place1, Place2), as.numeric))
+jdf$a <- jdf$vol_Place1 - jdf$frac_unique_1 * jdf$vol_Place1
+jdf$b <- jdf$frac_unique_1 * jdf$vol_Place1
+jdf$c <- jdf$frac_unique_2 * jdf$vol_Place2
+jdf$jac <- (jdf$b + jdf$c)/(jdf$a + jdf$b + jdf$c)
+head(jdf)
+
+# check it
+plot((jdf$vol_Place1-jdf$frac_unique_1*jdf$vol_Place1),(jdf$vol_Place2-jdf$frac_unique_2*jdf$vol_Place2))
+
+# calculate BJtu
+jdf$BJtu <- (2*pmin(jdf$b, jdf$c))/(jdf$a+2*pmin(jdf$b, jdf$c))
+
+# calculate Bjne
+jdf$BJne <- (abs(jdf$b - jdf$c)/(jdf$a + jdf$b +jdf$c)) * (jdf$a/(jdf$a+2*pmin(jdf$b, jdf$c)))
+
+# Check it
+plot(jdf$BJtu+jdf$BJne,jdf$jaccard) 
+
+setwd("~/Documents/Papers/Biogeography/Aus Isl traits/out")
+saveRDS(jdf, "mam_jdf_meanBW.rds")
+
+# turnover
+turn <- jdf[,names(jdf)%in%c("Place1","Place2","BJtu")] 
+head(turn)
+dim(turn)
+str(turn)
+
+# rename Place1 and Place2, and make integer
+turn$Place1 <- as.integer(as.character(turn$Place1))
+turn$Place2 <- as.integer(as.character(turn$Place2))
+head(turn)
+colnames(turn) <- c("TargetFID", "FID", "BJtu")
+head(turn)
+
+# merge with mam.Jacc.melt to get distances
+str(mam.Jacc.melt)
+turn.dist <- merge(turn, mam.Jacc.melt,
+              by=c("TargetFID","FID"), all.x=T)
+dim(turn.dist)
+head(turn.dist)
+
+## plot trait turnover distance against distance with ggplot2
+mam.turn.dist.plot <- ggplot(turn.dist, aes(x=distkm, y=logit(BJtu))) +
+  geom_point() +
+  geom_smooth(method="lm", se=T, color="blue") +
+  #geom_smooth(method="gam", se=T, color="red") +
+  #scale_x_log10() +
+  xlab("straight-line distance between islands (km)") +
+  ylab("logit trait Jaccard turnover") +
+  theme_minimal()
+mam.turn.dist.plot
+
+## plot trait turnover against  Jaccard SR with ggplot2
+mam.turn.jacc.plot <- ggplot(turn.dist, aes(x=ljacc, y=logit(BJtu))) +
+  geom_point() +
+  geom_smooth(method="lm", se=T, color="blue") +
+  #geom_smooth(method="gam", se=T, color="red") +
+  geom_smooth(method="lm", formula = y ~ poly(x, 2), se=T, color = "red") +
+  #scale_x_log10() +
+  xlab("logit Jaccard's index of species dissimilarity") +
+  ylab("trait Jaccard turnover") +
+  theme_minimal()
+mam.turn.jacc.plot
+
+# fix logit Jaccard's
+turn.dist$ljacc <- ifelse(turn.dist$jacc ==0, logit(0.01), turn.dist$ljacc)
+turn.dist$ljacc <- ifelse(turn.dist$jacc ==1, logit(0.99), turn.dist$ljacc)
+head(turn.dist)
+
+turn.dist$lBJtu <- ifelse(turn.dist$BJtu==0, logit(0.01), logit(turn.dist$BJtu))
+turn.dist$lBJtu <- ifelse(turn.dist$BJtu==1, logit(0.99), turn.dist$lBJtu)
+
+turn.dist$lBJtu.sc <- scale(turn.dist$lBJtu, center=T, scale=T)
+turn.dist$ljacc.sc <- scale(turn.dist$ljacc, center=T, scale=T)
+head(turn.dist)
+
+## model fits 
+turn.fit.dat <- na.omit(data.frame(lBJtu.sc = turn.dist$lBJtu.sc,
+                           ljacc.sc = turn.dist$ljacc.sc, ljacc.sc2 = turn.dist$ljacc.sc^2))
+turn.fit1.sc <- lm(lBJtu.sc ~ ljacc.sc, data=turn.fit.dat)
+summary(turn.fit1.sc)
+turn.fit2.sc <- lm(lBJtu.sc ~ ljacc.sc + ljacc.sc2, data=turn.fit.dat)
+summary(turn.fit2.sc)
+
+turn.AICc <- AICc(turn.fit1.sc, turn.fit2.sc)
+turn.dAICc <- delta.AIC(turn.AICc)
+turn.wAICc <- weight.AIC(turn.dAICc)
+turn.ER <- turn.wAICc[2]/turn.wAICc[1]
+turn.ER
+
+# export
+setwd("~/Documents/Papers/Biogeography/Aus Isl traits/out")
+write.csv(turn.dist, "mam_turnover_dist.csv", row.names=F)
+
+setwd("~/Documents/Papers/Biogeography/Aus Isl traits/out")
+mam_turnover_dist <- read.csv("mam_turnover_dist.csv")
+
+
+# nestedness
+nest <- jdf[,names(jdf)%in%c("Place1","Place2","BJne")]
+head(nest)
+dim(nest)
+str(nest)
+
+# rename Place1 and Place2, and make integer
+nest$Place1 <- as.integer(as.character(nest$Place1))
+nest$Place2 <- as.integer(as.character(nest$Place2))
+head(nest)
+colnames(nest) <- c("TargetFID", "FID", "BJne")
+head(nest)
+
+# merge with mam.Jacc.melt to get distances
+str(mam.Jacc.melt)
+nest.dist <- merge(nest, mam.Jacc.melt,
+                   by=c("TargetFID","FID"), all.x=T)
+dim(nest.dist)
+head(nest.dist)
+
+## plot trait nestedness against distance with ggplot2
+mam.nest.dist.plot <- ggplot(nest.dist, aes(x=distkm, y=logit(BJne))) +
+  geom_point() +
+  geom_smooth(method="lm", se=T, color="blue") +
+  #scale_x_log10() +
+  xlab("straight-line distance between islands (km)") +
+  ylab("logit trait Jaccard nestedness") +
+  theme_minimal()
+mam.nest.dist.plot
+
+mam.nest.jacc.plot <- ggplot(nest.dist, aes(x=ljacc, y=logit(BJne))) +
+  geom_point() +
+  geom_smooth(method="lm", se=T, color="blue") +
+  #geom_smooth(method="gam", se=T, color="red") +
+  #scale_x_log10() +
+  xlab("logit Jaccard's index of species dissimilarity") +
+  ylab("logit trait Jaccard nestedness") +
+  theme_minimal()
+mam.nest.jacc.plot
+
+# fix logit Jaccard's
+nest.dist$ljacc <- ifelse(nest.dist$jacc ==0, logit(0.01), nest.dist$ljacc)
+nest.dist$ljacc <- ifelse(nest.dist$jacc ==1, logit(0.99), nest.dist$ljacc)
+head(nest.dist)
+
+nest.dist$lBJne <- ifelse(nest.dist$BJne==0, logit(0.01), logit(nest.dist$BJne))
+nest.dist$lBJne <- ifelse(nest.dist$BJne==1, logit(0.99), nest.dist$lBJne)
+
+nest.dist$lBJne.sc <- scale(nest.dist$lBJne, center=T, scale=T)
+nest.dist$ljacc.sc <- scale(nest.dist$ljacc, center=T, scale=T)
+head(nest.dist)
+
+## model fits 
+nest.fit.dat <- na.omit(data.frame(lBJne.sc = nest.dist$lBJne.sc,
+                                   ljacc.sc = nest.dist$ljacc.sc, ljacc.sc2 = nest.dist$ljacc.sc^2))
+nest.fit1.sc <- lm(lBJne.sc ~ ljacc.sc, data=nest.fit.dat)
+summary(nest.fit1.sc)
+nest.fit2.sc <- lm(lBJne.sc ~ ljacc.sc + ljacc.sc2, data=nest.fit.dat)
+summary(nest.fit2.sc)
+
+nest.AICc <- AICc(nest.fit1.sc, nest.fit2.sc)
+nest.dAICc <- delta.AIC(nest.AICc)
+nest.wAICc <- weight.AIC(nest.dAICc)
+nest.ER <- nest.wAICc[2]/nest.wAICc[1]
+nest.ER
+
+# export
+setwd("~/Documents/Papers/Biogeography/Aus Isl traits/out")
+write.csv(nest.dist, "mam_nestedness_dist.csv", row.names=F)
+
+setwd("~/Documents/Papers/Biogeography/Aus Isl traits/out")
+mam_nestedness_dist <- read.csv("mam_nestedness_dist.csv")
+
+## combine
+head(mam_turnover_dist)
+head(mam_nestedness_dist)
+
+mam_tturnnest_dist <- merge(mam_turnover_dist, mam_nestedness_dist,
+                             by=c("FID","TargetFID"), all=T)
+dim(mam_tturnnest_dist)
+head(mam_tturnnest_dist)
+
+mam_tJacc_dist <- na.omit(data.frame(FID=mam_tturnnest_dist$FID, TargetFID=mam_tturnnest_dist$TargetFID,
+                             SRjacc=mam_tturnnest_dist$jacc.x,
+                             tjacc=mam_tturnnest_dist$BJtu+mam_tturnnest_dist$BJne,
+                             tBJtu=mam_tturnnest_dist$BJtu, tBJne=mam_tturnnest_dist$BJne,
+                             distkm=mam_tturnnest_dist$distkm.x))
+dim(mam_tJacc_dist)
+head(mam_tJacc_dist)
+
+## remove tjacc = 0 or 1
+mam_tJacc_dist2 <- mam_tJacc_dist[mam_tJacc_dist$tjacc>0 & mam_tJacc_dist$tjacc<1, ]
+dim(mam_tJacc_dist2)
+head(mam_tJacc_dist2)
+
+## plot trait Jaccard by dist in ggplot2
+mam.tjacc.dist.plot <- ggplot(mam_tJacc_dist2, aes(x=distkm, y=logit(tjacc))) +
+  geom_point() +
+  geom_smooth(method="lm", se=T, color="blue") +
+  #geom_smooth(method="gam", se=T, color="red") +
+  #scale_x_log10() +
+  xlab("straight-line distance between islands (km)") +
+  ylab("logit trait Jaccard's index of dissimilarity") +
+  theme_minimal()
+mam.tjacc.dist.plot
+
+## fit scaled values in linear model
+mam_tJacc_dist2$ltjacc <- logit(mam_tJacc_dist2$tjacc)
+mam_tJacc_dist2$ltjacc.sc <- scale(logit(mam_tJacc_dist2$tjacc), center=T, scale=T)
+mam_tJacc_dist2$distkm.sc <- scale(mam_tJacc_dist2$distkm, center=T, scale=T)
+
+mam.tjacc.dist.fit <- lm(ltjacc.sc ~ distkm.sc, data=mam_tJacc_dist2)
+summary(mam.tjacc.dist.fit)
+
+
+## plot trait turnover by dist in ggplot2
+mam.tturn.dist.plot <- ggplot(mam_tJacc_dist2, aes(x=distkm, y=logit(tBJtu))) +
+  geom_point() +
+  geom_smooth(method="lm", se=T, color="blue") +
+  #geom_smooth(method="gam", se=T, color="red") +
+  #scale_x_log10() +
+  xlab("straight-line distance between islands (km)") +
+  ylab("logit trait turnover") +
+  theme_minimal()
+mam.tturn.dist.plot
+
+## fit scaled values in linear model
+mam_tJacc_dist2$ltBJtu.sc <- scale(logit(mam_tJacc_dist2$tBJtu), center=T, scale=T)
+
+mam.tBJtu.dist.fit <- lm(ltBJtu.sc ~ distkm.sc, data=mam_tJacc_dist2)
+summary(mam.tBJtu.dist.fit)
+
+## plot trait nestedness by dist in ggplot2
+mam.tnest.dist.plot <- ggplot(mam_tJacc_dist2, aes(x=distkm, y=logit(tBJne))) +
+  geom_point() +
+  geom_smooth(method="lm", se=T, color="blue") +
+  #geom_smooth(method="gam", se=T, color="red") +
+  #scale_x_log10() +
+  xlab("straight-line distance between islands (km)") +
+  ylab("logit trait nestedness") +
+  theme_minimal()
+mam.tnest.dist.plot
+
+# export
+setwd("~/Documents/Papers/Biogeography/Aus Isl traits/out")
+write.csv(mam_tJacc_dist2, "mam_trait_jaccard_dist.csv", row.names=F)
+
+
+#############
+## birds
+setwd("~/Documents/Papers/Biogeography/Aus Isl traits/data/bird traits/")
+
+# read in 3 versions (different taxonomy used in each)
+bl <- read_excel ("TraitData/AVONET1_Birdlife.xlsx", sheet = "AVONET1_BirdLife")
+eb <- read_excel ("TraitData/AVONET2_eBird.xlsx", sheet = "AVONET2_eBird")
+bt <- read_excel ("TraitData/AVONET3_BirdTree.xlsx", sheet = "AVONET3_BirdTree")
+
+# missing data appears to have been imputed
+dim(bl)
+colnames(bl)
+table(bl$Beak.Length_Culmen > 0)
+table(bl$Mass > 0)
+
+# colnames differ among datasets - seems to just be taxonomic and distribution information
+#View(cbind(names(bl),(names(bl) %in% names(eb))))
+#View(cbind(names(bl),(names(bl) %in% names(bt))))
+#View(cbind(names(bt),(names(bt) %in% names(bl))))
+
+names(bl)
+keep <- c("Species1","Beak.Length_Culmen", "Beak.Length_Nares", "Beak.Width", "Beak.Depth", "Tarsus.Length","Wing.Length",
+          "Kipps.Distance","Secondary1", "Hand-Wing.Index", "Tail.Length", "Mass","Mass.Source", "Mass.Refs.Other",
+          "Inference", "Traits.inferred", "Reference.species",  "Habitat", "Habitat.Density", "Migration", "Trophic.Level",
+          "Trophic.Niche", "Primary.Lifestyle", "Min.Latitude", "Max.Latitude", "Centroid.Latitude", "Centroid.Longitude",
+          "Range.Size")
+
+rm_keep <- c("Beak.Length_Culmen", "Secondary1","Kipps.Distance", "Mass.Source", "Mass.Refs.Other","Inference", 
+             "Traits.inferred", "Reference.species", "Habitat", "Trophic.Niche", "Min.Latitude", "Max.Latitude",
+             "Centroid.Latitude",  "Centroid.Longitude", "Range.Size") 
+# removed "Habitat" and"Trophic.Niche" because there are similar variables with broader categories
+# (less problematic when calculating Gower distances)
+# removed distribution data to keep the island analyses independent of species distribution
+
+# make the selection adjustment
+keep <- keep[!keep%in%rm_keep]
+
+bl_traits <- bl[,names(bl) %in% keep]
+colnames(bl_traits)
+
+# remove the kiwis - the wing lengths and tail lengths are off
+bl_traits <- bl_traits[bl_traits$Wing.Length>0.1,]
+
+# check for correlations with mass
+# select only numeric columns
+numeric_data <- bl_traits[sapply(bl_traits, is.numeric)]
+
+# remove Mass and non-numeric column from set of predictors
+other_vars <- setdiff(names(numeric_data), "Mass")
+
+# remove rows with NA or non-positive values (log requires positive numbers)
+filtered_data <- numeric_data[complete.cases(numeric_data[, c("Mass", other_vars)]), ]
+filtered_data <- filtered_data[apply(filtered_data[, c("Mass", other_vars)], 1, function(x) all(x > 0)), ]
+
+# log-transform data
+log_data <- log10(filtered_data)
+
+# compute correlations between log(Mass) and log(other variables)
+sapply(other_vars, function(col) cor(log_data[[col]], log_data$Mass))
+
+# Set up plotting area: adjust number of rows/columns based on number of traits
+par(mfrow = c(3, 3))  # e.g., 3 rows and 3 columns = 9 plots
+
+# loop through each trait
+for (trait in other_vars) {
+  plot(log_data[[trait]], log_data$Mass,
+       xlab = paste("log(", trait, ")", sep = ""),
+       ylab = "log(Mass)",
+       #main = paste("log(Mass) vs.", trait),
+       pch = 16, col = "darkgreen")
+}
+
+
+
+# Some are correlated with mass. 
+# Consider using residuals against mass for beak length, beak width, 
+# beak depth, tarsus length, wing length, and tail length
+logresids <- function (x,y) { LogResid <- resid(lm(log(x)~log(y))) }
+bl_traits$BeakLengthResids <- logresids(bl_traits$Mass,bl_traits$Beak.Length_Nares)
+bl_traits$Beak.Length_Nares <- NULL
+bl_traits$BeakWidthResids <- logresids(bl_traits$Mass,bl_traits$Beak.Width)
+bl_traits$Beak.Width <- NULL
+bl_traits$BeakDepthResids <- logresids(bl_traits$Mass,bl_traits$Beak.Depth)
+bl_traits$Beak.Depth <- NULL
+bl_traits$TarsusLengthResids <- logresids(bl_traits$Mass,bl_traits$Tarsus.Length)
+bl_traits$Tarsus.Length <- NULL
+bl_traits$WingLengthResids <- logresids(bl_traits$Mass,bl_traits$Wing.Length)
+bl_traits$Wing.Length <- NULL
+bl_traits$TailLengthResids <- logresids(bl_traits$Mass,bl_traits$Tail.Length)
+bl_traits$Tail.Length <- NULL
+
+# examine data
+colnames(bl_traits)
+str(bl_traits)
+bl_traits$Species1
+
+# any NAs?
+na_counts <- sapply(bl_traits, function(x) sum(is.na(x)))
+na_counts
+
+# merge with island ALA dataset
+head(ausisles.avala.df)
+
+# unique species only
+ausisles.avala.df.unique <- unique(ausisles.avala.df[,c("FID", "scientific")])
+head(ausisles.avala.df.unique)
+colnames(ausisles.avala.df.unique)[2] <- 'Species1' # rename to match AVONET
+
+# any NAs?
+na_counts2 <- sapply(ausisles.avala.df.unique, function(x) sum(is.na(x)))
+na_counts2
+
+ausisles.avala.traits <- merge(ausisles.avala.df.unique, bl_traits, by="Species1", all.x=F)
+head(ausisles.avala.traits)
+dim(ausisles.avala.traits)
+table(ausisles.avala.traits$FID)
+
+# any NAs?
+na_counts3 <- sapply(ausisles.avala.traits, function(x) sum(is.na(x)))
+na_counts3
+
+# which don't have any matches?
+colnames(bl_traits)
+unique(ausisles.avala.traits$Species1[is.na(ausisles.avala.traits$Mass)]) # all good now
+
+# make a list of unique species and traits
+avsp_traits <- ausisles.avala.traits
+head(avsp_traits)
+avsp_traits <- avsp_traits[,!names(avsp_traits) %in% c("FID")]
+avsp_traits <- unique(avsp_traits)
+
+# any NAs?
+na_counts4 <- sapply(avsp_traits, function(x) sum(is.na(x)))
+na_counts4
+
+# check distributions of the traits being used - transform if skewed
+hist(avsp_traits$Mass) # needs to be log transformed (skewed) and renamed logBodyMass (or something like that)
+avsp_traits$Log_Body_mass <- log(avsp_traits$Mass)
+hist(avsp_traits$Log_Body_mass)
+avsp_traits$Mass <- NULL
+
+table(avsp_traits$Migration)
+# str(avsp_traits$Migration)
+# avsp_traits$Migration <- as.integer(avsp_traits$Migration) # change to integer
+# str(avsp_traits$Migration)
+# hist(avsp_traits$Migration)
+avsp_traits$Migration <- as.factor(avsp_traits$Migration)
+avsp_traits$Habitat.Density <- as.factor(avsp_traits$Habitat.Density)
+avsp_traits$Primary.Lifestyle <- as.factor(avsp_traits$Primary.Lifestyle)
+
+table(avsp_traits$Trophic.Level)
+
+# check trophic level from mammals for recoding birds
+mamtraits$scientific
+mamtraits[which(mamtraits$scientific == "Sarcophilus harrisii"),"trophic_level"] # carnivore trophic level = 3
+mamtraits[which(mamtraits$scientific == "Wallabia bicolor"),"trophic_level"] # herbivore trophic level = 1
+
+avsp_traits$trophic_level <- as.factor(ifelse(avsp_traits$Trophic.Level == "Carnivore", 3,
+                                              ifelse(avsp_traits$Trophic.Level == "Herbivore", 1,
+                                                     ifelse(avsp_traits$Trophic.Level == "Omnivore", 2, NA))))
+table(avsp_traits$trophic_level)
+avsp_traits$Trophic.Level <- NULL
+
+table(avsp_traits$Habitat.Density)
+
+table(avsp_traits$Primary.Lifestyle)
+
+# any NAs?
+na_counts4 <- sapply(avsp_traits, function(x) sum(is.na(x)))
+na_counts4
+
+dim(avsp_traits)
+avsp_traits$Species1
+
+# check for NAs
+na_counts <- sapply(avsp_traits, function(x) sum(is.na(x)))
+na_counts
+
+# check structure
+str(avsp_traits)
+
+## make list of bird communities by island (FID)
+ausisles.avala.traits.list <- split(ausisles.avala.traits, ausisles.avala.traits$FID)
+#View(ausisles.avala.traits.list[[which.max(sapply(ausisles.avala.traits.list, nrow))]]) # view the island with the most records
+
+# make a presence absence matrix with row = FID and colname = species
+combined_unique <- unique(ausisles.avala.traits[, c("FID", "Species1")])
+island_pres <- table(combined_unique$FID, combined_unique$Species1)
+
+# convert table to a data frame with species as columns
+island_pres_df <- as.data.frame.matrix(island_pres)
+
+# any NAs?
+na_counts5 <- sapply(island_pres_df, function(x) sum(is.na(x)))
+na_counts5
+
+# add FID as its own column (from row names)
+island_pres_df$FID <- rownames(island_pres_df)
+
+# move FID to the first column
+island_pres_df <- island_pres_df[, c("FID", setdiff(names(island_pres_df), "FID"))]
+
+# reset row names
+rownames(island_pres_df) <- NULL
+head(island_pres_df)
+
+# trait type data frame
+avtt <- data.frame(trait_name = names(avsp_traits), trait_type=NA)
+
+# fix the trait_type column
+avtt$trait_name
+avtt$trait_type[avtt$trait_name %in% c("Primary.Lifestyle")] <- "N"
+avtt$trait_type[avtt$trait_name %in% c("Habitat.Density","Migration","trophic_level")] <- "O"
+avtt$trait_type[avtt$trait_name %in% c("Hand-Wing.Index","BeakLengthResids","BeakWidthResids","BeakDepthResids","TarsusLengthResids", 
+                                       "WingLengthResids", "TailLengthResids", "Log_Body_mass")] <- "Q"
+avtt$trait_type
+
+# add the fuzzy column
+# tt$fuzzy_name[tt$trait_name %in% c("Plant..0.1.","Terrestrial.vertebrate..0.1.","Fish..0.1.",
+#                                    "Invertebrate..0.1.","Carrion..0.1.")] <- "diet"
+# tt$fuzzy_name[tt$trait_name %in% c("DigitsWebbed","DigitsClaws","DigitsFlippers","DigitsHooves")] <- "digits"
+# tt$fuzzy_name[tt$trait_name %in% c("LocoAquatic","LocoArboreal","LocoFossorial","LocoGliding",
+#                                    "LocoCursorial","LocoSaltation","LocoTerrestrial")] <- "locomotion"
+# tt$fuzzy_name[tt$trait_name %in% c("day_active","night_active","crepuscular_active")] <- "activity_time"
+# tt$fuzzy_name[tt$trait_name%in%c("niche_aerial","niche_arboreal","niche_ground","niche_marine",
+#                                  "niche_scansorial")] <- "niche"
+#tt$fuzzy_name <- ifelse(is.na(tt$fuzzy_name), tt$trait_name, tt$fuzzy_name)
+
+# remove non-trait rows  
+avtt <- avtt[!avtt$trait_name %in% c("Species1","FID"),]
+
+# species as row name in avsp_traits
+row.names(avsp_traits) <- avsp_traits$Species1
+avsp_traits$Species1 <- NULL
+head(avsp_traits)
+
+# format data in avsp_traits. mFD required particular formatting
+# loop over each trait defined in tt
+for (i in seq_len(nrow(avtt))) {
+  trait <- avtt$trait_name[i]
+  type <- avtt$trait_type[i]
+  
+  if (trait %in% colnames(avsp_traits)) {
+    if (type == "N") {
+      avsp_traits[[trait]] <- as.factor(avsp_traits[[trait]])
+    } else if (type == "Q" || type == "F") {
+      avsp_traits[[trait]] <- as.numeric(avsp_traits[[trait]])
+    } else if (type == "O") {
+      avsp_traits[[trait]] <- as.ordered(avsp_traits[[trait]])
+    } else {
+      warning(paste("unknown trait type for", trait))
+    }
+  } else {
+    warning(paste("trait", trait, "not found in avsp_traits"))
+  }
+}
+
+# any NAs?
+na_counts6 <- sapply(avsp_traits, function(x) sum(is.na(x)))
+na_counts6
+
+# species traits summary:
+traits_summ <- mFD::sp.tr.summary(
+  tr_cat     = avtt,   
+  sp_tr      = avsp_traits, 
+  stop_if_NA = TRUE)
+
+traits_summ$"tr_types" 
+traits_summ$"mod_list"
+
+# Summary of the assemblages * species dataframe:
+island_pres_mat <- island_pres_df
+row.names(island_pres_mat) <- island_pres_mat$FID
+island_pres_mat$FID <- NULL
+island_pres_mat[] <- lapply(island_pres_mat, as.numeric)
+island_pres_mat <- as.matrix(island_pres_mat)
+
+isl_summ <- mFD::asb.sp.summary(asb_sp_w = island_pres_mat)
+isl_summ$"asb_sp_richn" # sp richness by island (non-zero only)
+
+# remove variables with no variation
+#avsp_traits$DigitsFlippers <- NULL
+#avsp_traits$DigitsHooves <- NULL  # can change this if invasives are added
+#avsp_traits$LocoGliding <- NULL
+#avsp_traits$LocoSaltation <- NULL
+#avsp_traits$niche_marine <- NULL
+#avsp_traits$niche_scansorial <- NULL
+
+# cut trait type df back to traits in sp_traits
+avtt <- avtt[avtt$trait_name %in% names(avsp_traits),]
+
+# reorder rows to match cols in sp_traits
+avtt <- avtt[match(names(avsp_traits), avtt$trait_name), ]
+
+sp_dist <- mFD::funct.dist(  # might want to change w.type
+  sp_tr         = avsp_traits,
+  tr_cat        = avtt,
+  metric        = "gower",
+  scale_euclid  = "scale_center",
+  ordinal_var   = "classic",
+  weight_type   = "equal",
+  stop_if_NA    = TRUE)
+
+avtt$trait_name
+avsp_traits
+
+## reformat trait matrix to a data.frame where islands are repeated in rows, and species composition listed in rows
+island_pres_df_t <- island_pres_mat %>%
+  as.data.frame() %>%
+  rownames_to_column("FID") %>%
+  pivot_longer(cols = -FID, 
+               names_to = "species", 
+               values_to = "presence")
+head(island_pres_df_t)
+
+# filter to only present species
+island_pres_df_t1 <- island_pres_df_t[island_pres_df_t$presence == 1, ]
+head(island_pres_df_t1)
+
+# transform into wide format
+presence_matrix <- island_pres_df[,-1]
+row.names(presence_matrix) <- island_pres_df$FID
+head(presence_matrix)
+
+## remove islands (FID) with < 4 species
+presence_matge4 <- presence_matrix[rowSums(presence_matrix) >= 4, ]
+
+trait_det <- avtt
+avtt$trait_weight <- 1
+trait_det
+str(avsp_traits)
+traits <- avsp_traits
+#traits <- lapply(avsp_traits, function(x) if(class(x) == "character") as.factor(x) else x)
+traits <- as.data.frame(traits)
+rownames(traits) <- rownames(avsp_traits)
+head(traits)
+
+# check content of the data frames
+sp.tr.summary(sp_tr = traits, tr_cat = trait_det)
+
+## get distances using gawdis
+GD_all <- gawdis(traits, w.type='optimized') # no issue with negative weights, but still have unbalanced distributions for some traits
+attr(GD_all,"correls") # contributions are equal
+attr(GD_all,"weights")
+
+# compute mPCoA and assess quality
+# compute multidimensional functional spaces (PCoA) 
+qual <- quality.fspaces(sp_dist = GD_all, fdendro = "average", maxdim_pcoa = 11,
+                        deviation_weighting = c("absolute", "squared"), fdist_scaling = c(TRUE, FALSE)) 
+
+# position of species
+sp_coords <- qual$details_fspaces$sp_pc_coord
+
+# pull rows out for each assemblage using presence_matrix & sp_coords or spco
+# initialise empty list to store data frames for each FID
+FID_data_frames1 <- list()
+
+# loop through each FID in presence matrix
+for (FID in rownames(presence_matge4)) {
+  
+  # identify species present at this FID
+  species_present <- colnames(presence_matge4)[presence_matge4[FID, ] == 1]
+  
+  # extract rows for these species from spco1
+  FID_df <- sp_coords[species_present, ]
+  
+  # add new data frame to list, named by FID
+  FID_data_frames1[[FID]] <- FID_df
+}
+
+# use first 3 PCoAs to build hypervolumes, get average bandwidths for each axis
+# and then set as fixed bandwidths (so same are used for each assemblage)
+# PCoA axes roughly Normally distributed, so use Guassian method
+nPCoA <- 3
+start_time <- Sys.time()
+hvsprep <- lapply(FID_data_frames1, function(x){x <- x[,1:nPCoA]})
+hvs1 <- lapply(hvsprep, hypervolume_gaussian)
+end_time <- Sys.time()
+end_time - start_time
+
+# compare hypervolumes
+# initialise an empty data frame
+rdf <- data.frame(FID=character(), vol=numeric(), stringsAsFactors=FALSE)
+
+# loop through each hypervolume in hvs
+for(i in 1:length(hvs1)) {
+  
+  # append new row to rdf
+  rdf <- rbind(rdf, data.frame(FID=names(hvs1)[i], vol=hvs1[[i]]@Volume, stringsAsFactors=FALSE))
+  
+} # dissimilar because different bandwidths used
+head(rdf)
+
+# loop through each hypervolume in hvs
+bandw <- data.frame(FID=character(), bw1=numeric(), bw2=numeric(), bw3=numeric(), stringsAsFactors=FALSE)
+
+for(i in 1:length(hvs1)) {
+  
+  # append a new row to rdf
+  bandw <- rbind(bandw, data.frame(FID=names(hvs1)[i], bw1=hvs1[[i]]@Parameters$kde.bandwidth[1],
+                                   bw2=hvs1[[i]]@Parameters$kde.bandwidth[2], bw3=hvs1[[i]]@Parameters$kde.bandwidth[3],
+                                   stringsAsFactors=FALSE))
+}
+head(bandw)
+mns <- colSums(bandw[,2:4])/dim(bandw)[1]
+
+# recalculate hvs with specified bandwidths
+bandwidths_fixed <- estimate_bandwidth(hvsprep[[1]], method="fixed", value=mns)
+hvs <- hypervolume_gaussian(hvsprep[[1]], kde.bandwidth=bandwidths_fixed)
+
+start_time <- Sys.time()
+hvsprep <- lapply(FID_data_frames1, function(x){x <- x[, 1:nPCoA]})
+bandwidths_fixed <- lapply(hvsprep, function(x) {x <- estimate_bandwidth(x, method="fixed", value=mns)})
+
+hvs <- list()
+for(i in 1:length(hvsprep)){
+  hvs[[i]] <- hypervolume_gaussian(hvsprep[[i]], kde.bandwidth=bandwidths_fixed[[i]])
+}
+names(hvs) <- names(hvsprep)
+end_time <- Sys.time()
+end_time - start_time
+
+setwd("~/Documents/Papers/Biogeography/Aus Isl traits/out")
+saveRDS(hvs, "avhvs.rds")
+saveRDS(hvsprep, "avhvsprep.rds")
+
+hvs <- readRDS("avhvs.rds")
+hvsprep <- readRDS("avhvsprep.rds")
+
+
+# loop through each hypervolume in hvs
+vols <- data.frame(FID=character(), vol=numeric(), stringsAsFactors=FALSE)
+
+for(i in 1:length(hvs)) {
+  # append a new row to rdf
+  vols <- rbind(vols, data.frame(FID=names(hvsprep)[i], vol=hvs[[i]]@Volume, stringsAsFactors=FALSE))
+}
+
+# distances between all centroids
+hypervolume_distance <- combn(names(hvs), 2, function(pairNames) {
+  hv1 <- hvs[[pairNames[1]]]
+  hv2 <- hvs[[pairNames[2]]]
+  distance <- hypervolume_distance(hv1, hv2,type="centroid")
+  list(pair = pairNames, distance = distance)
+}, simplify = FALSE)
+
+# turn into a data frame
+# initialize an empty matrix
+n <- length(hvs) # Number of hypervolumes
+distance_matrix <- matrix(NA, nrow = n, ncol = n)
+rownames(distance_matrix) <- names(hvs)
+colnames(distance_matrix) <- names(hvs)
+
+# fill matrix with distances
+for(item in hypervolume_distance) {
+  pair <- item$pair
+  distance <- item$distance
+  distance_matrix[pair[1], pair[2]] <- distance
+  distance_matrix[pair[2], pair[1]] <- distance # assuming distance is symmetric
+}
+head(distance_matrix)
+dim(distance_matrix)
+
+# convert to data frame
+distance_df <- as.data.frame(distance_matrix)
+dim(distance_df)
+
+distance_df_melt <- melt_correlation_matrix(distance_df, include_diagonal=FALSE, upper_only=TRUE)
+head(distance_df_melt)
+
+distance_df$RowName <- rownames(distance_df)
+
+# use melt and specify RowName as the id variable
+distance_long <- melt(distance_df, id.vars = "RowName", variable.name = "ColumnName", value.name = "Distance")
+
+# rename columns for clarity
+colnames(distance_long) <- c("Row", "Column", "Distance")
+distance_long$Column <- as.character(distance_long$Column)
+
+## melt to create a long format data frame
+head(distance_matrix)
+str(distance_matrix)
+
+
+setwd("~/Documents/Papers/Biogeography/Aus Isl traits/out")
+av.Jacc.melt <- read.csv("AUSavJaccDist.csv", header=T, stringsAsFactors=F)
+
+head(av.Jacc.melt)
+str(av.Jacc.melt)
+colnames(distance_df_melt) <- c("TargetFID", "FID", "hvcentroiddist")
+head(distance_df_melt)
+distance_df_melt$FID <- as.integer(as.character(distance_df_melt$FID))
+distance_df_melt$TargetFID <- as.integer(as.character(distance_df_melt$TargetFID))
+head(distance_df_melt)
+
+## test
+which(av.Jacc.melt$FID==271282 & av.Jacc.melt$TargetFID==58963)
+
+## merge with mam.Jacc.melt
+av.Jacc.melt.hv <- merge(av.Jacc.melt, distance_df_melt, by=c("FID","TargetFID"), all.x=T)
+head(av.Jacc.melt.hv)
+
+## remove rows with NA hvcentroiddist
+av.Jacc.melt.hv <- av.Jacc.melt.hv[!is.na(av.Jacc.melt.hv$hvcentroiddist), ]
+dim(av.Jacc.melt.hv)
+head(av.Jacc.melt.hv)
+
+## plot hvcentroid distance against distance with ggplot2
+av.hvcentdist.dist.plot <- ggplot(av.Jacc.melt.hv, aes(x=distkm, y=logit(hvcentroiddist))) +
+  geom_point() +
+  geom_smooth(method="lm", se=T, color="blue") +
+  #scale_x_log10() +
+  xlab("straight-line distance between islands (km)") +
+  ylab("logit distance between trait centroids") +
+  theme_minimal()
+av.hvcentdist.dist.plot
+
+av.hvcentdist.dist.fit <- lm(logit(hvcentroiddist) ~ distkm, data=av.Jacc.melt.hv)
+summary(av.hvcentdist.dist.fit)
+
+## recalculate logit Jaccard's correcting for 0s and 1s
+av.Jacc.melt.hv$ljacc <- ifelse(av.Jacc.melt.hv$jacc ==0, logit(0.01), av.Jacc.melt.hv$ljacc)
+av.Jacc.melt.hv$ljacc <- ifelse(av.Jacc.melt.hv$jacc ==1, logit(0.99), av.Jacc.melt.hv$ljacc)
+head(av.Jacc.melt.hv)
+
+## plot hvcentroid distance against Jaccard SR with ggplot2
+av.hvcentdist.jacc.plot <- ggplot(av.Jacc.melt.hv, aes(x=ljacc, y=logit(hvcentroiddist))) +
+  geom_point() +
+  geom_smooth(method="lm", se=T, color="blue") +
+  #scale_x_log10() +
+  xlab("logit Jaccard's index of species dissimilarity") +
+  ylab("logit distance between trait centroids") +
+  theme_minimal()
+av.hvcentdist.jacc.plot
+
+av.hvcentdist.jacc.fit <- lm(logit(hvcentroiddist) ~ jacc, data=av.Jacc.melt.hv)
+summary(av.hvcentdist.jacc.fit)
+
+
+## overlap
+names(hvs)
+overlap_stats_list <- combn(names(hvs), 2, simplify = FALSE, FUN = function(pairNames) {
+  hv1 <- hvs[[pairNames[1]]]
+  hv2 <- hvs[[pairNames[2]]]
+  
+  # create hypervolume set 
+  hv_set <- hypervolume_set(hv1, hv2, check.memory = FALSE)
+  
+  # calculate overlap statistics for set
+  set_overlap_stats <- hypervolume_overlap_statistics(hv_set)
+  
+  # name each item in list based on names of hypervolumes being compared
+  list_name <- paste(pairNames[1], pairNames[2], sep = "_vs_")
+  
+  # return named list for this pair's overlap statistics
+  setNames(list(set_overlap_stats), list_name)
+})
+
+setwd("~/Documents/Papers/Biogeography/Aus Isl traits/out")
+saveRDS(overlap_stats_list,"av_overlap_stats_list.RDS")
+
+overlap_stats_list <- readRDS("av_overlap_stats_list.RDS")
+
+# turn into a data frame
+unList <- function(x){
+  x <- c(names(x),unlist(x))
+  return(x)
+}
+overL <- lapply(overlap_stats_list, unList)
+overL <- data.frame(do.call("rbind",overL))
+names(overL) <- c("comparison","jaccard","sorensen","frac_unique_1","frac_unique_2")
+head(overL)
+
+# split comparison column
+split_comparison <- strsplit(overL$comparison, "_vs_")
+overL$Place1 <- sapply(split_comparison, `[`, 1)  # extract first part of each split
+overL$Place2 <- sapply(split_comparison, `[`, 2)  # extract second part of each split
+overL$comparison <- NULL
+jac <- overL[,names(overL) %in% c("jaccard","Place1","Place2")]
+jac$jaccard <- as.numeric(jac$jaccard)
+jac2 <- jac[,c("jaccard","Place2","Place1")]
+names(jac2) <- c("jaccard","Place1","Place2")
+jac <- rbind(jac,jac2)
+head(jac)
+
+jaccard_matrix <- xtabs(jaccard ~ Place2 + Place1, data = jac)
+jaccard_matrix <- matrix(data = as.vector(jaccard_matrix), 
+                         nrow = nrow(jaccard_matrix), 
+                         byrow = FALSE, 
+                         dimnames = dimnames(jaccard_matrix))
+head(jaccard_matrix)
+jac_df <- as.data.frame(jaccard_matrix)
+jac_long <- melt(jaccard_matrix, id.vars = "RowName", variable.name = "ColumnName", value.name = "jaccard")
+head(jac_long)
+
+setwd("~/Documents/Papers/Biogeography/Aus Isl traits/out")
+saveRDS(jac_long, "av_jac_long.rds")
+
+# add the volumes of different communities to the overlap data
+jdf <- merge(overL, vols, by.x = "Place1", by.y = "FID", all.x=T)
+names(jdf)[names(jdf)=="vol"] <- "vol_Place1"
+head(jdf)
+
+jdf <- merge(jdf, vols, by.x = "Place2", by.y = "FID", all.x=T)
+names(jdf)[names(jdf)=="vol"] <- "vol_Place2"
+head(jdf)
+
+# comparisons in all directions
+jdf2 <- jdf[,names(jdf) %in% c("Place2","Place1", "jaccard", "sorensen", "frac_unique_1", "frac_unique_2", "vol_Place1", "vol_Place2")]
+names(jdf2) <- c("Place1","Place2", "jaccard", "sorensen", "frac_unique_1", "frac_unique_2", "vol_Place1", "vol_Place2")
+jdf <- rbind(jdf,jdf2)
+head(jdf)
+
+# convert columns that need to be numeric
+jdf <- jdf %>% mutate(across(-c(Place1, Place2), as.numeric))
+jdf$a <- jdf$vol_Place1 - jdf$frac_unique_1 * jdf$vol_Place1
+jdf$b <- jdf$frac_unique_1 * jdf$vol_Place1
+jdf$c <- jdf$frac_unique_2 * jdf$vol_Place2
+jdf$jac <- (jdf$b + jdf$c)/(jdf$a + jdf$b + jdf$c)
+head(jdf)
+
+# check it
+plot((jdf$vol_Place1-jdf$frac_unique_1*jdf$vol_Place1),(jdf$vol_Place2-jdf$frac_unique_2*jdf$vol_Place2))
+
+# calculate BJtu
+jdf$BJtu <- (2*pmin(jdf$b, jdf$c))/(jdf$a+2*pmin(jdf$b, jdf$c))
+
+# calculate Bjne
+jdf$BJne <- (abs(jdf$b - jdf$c)/(jdf$a + jdf$b +jdf$c)) * (jdf$a/(jdf$a+2*pmin(jdf$b, jdf$c)))
+
+# Check it
+plot(jdf$BJtu+jdf$BJne,jdf$jaccard) 
+
+setwd("~/Documents/Papers/Biogeography/Aus Isl traits/out")
+saveRDS(jdf, "av_jdf_meanBW.rds")
+
+# turnover
+turn <- jdf[,names(jdf)%in%c("Place1","Place2","BJtu")] 
+head(turn)
+dim(turn)
+str(turn)
+
+# rename Place1 and Place2, and make integer
+turn$Place1 <- as.integer(as.character(turn$Place1))
+turn$Place2 <- as.integer(as.character(turn$Place2))
+head(turn)
+colnames(turn) <- c("TargetFID", "FID", "BJtu")
+head(turn)
+
+# merge with mam.Jacc.melt to get distances
+str(mam.Jacc.melt)
+turn.dist <- merge(turn, av.Jacc.melt,
+                   by=c("TargetFID","FID"), all.x=T)
+dim(turn.dist)
+head(turn.dist)
+turn.dist.noNA <- na.omit(turn.dist)
+dim(turn.dist.noNA)
+
+## plot trait turnover distance against distance with ggplot2
+av.turn.dist.plot <- ggplot(turn.dist.noNA, aes(x=distkm, y=logit(BJtu))) +
+  geom_point() +
+  geom_smooth(method="lm", se=T, color="blue") +
+  #geom_smooth(method="gam", se=T, color="red") +
+  #scale_x_log10() +
+  xlab("straight-line distance between islands (km)") +
+  ylab("logit trait Jaccard turnover") +
+  theme_minimal()
+av.turn.dist.plot
+
+
+## plot trait turnover against  Jaccard SR with ggplot2
+av.turn.jacc.plot <- ggplot(turn.dist.noNA, aes(x=ljacc, y=logit(BJtu))) +
+  geom_point() +
+  geom_smooth(method="lm", se=T, color="blue") +
+  #geom_smooth(method="gam", se=T, color="red") +
+  geom_smooth(method="lm", formula = y ~ poly(x, 2), se=T, color = "red") +
+  #scale_x_log10() +
+  xlab("logit Jaccard's index of species dissimilarity") +
+  ylab("trait Jaccard turnover") +
+  theme_minimal()
+av.turn.jacc.plot
+
+# fix logit Jaccard's
+turn.dist.noNA$ljacc <- ifelse(turn.dist.noNA$jacc ==0, logit(0.01), turn.dist.noNA$ljacc)
+turn.dist.noNA$ljacc <- ifelse(turn.dist.noNA$jacc ==1, logit(0.99), turn.dist.noNA$ljacc)
+head(turn.dist.noNA)
+
+turn.dist.noNA$lBJtu <- ifelse(turn.dist.noNA$BJtu==0, logit(0.01), logit(turn.dist.noNA$BJtu))
+turn.dist.noNA$lBJtu <- ifelse(turn.dist.noNA$BJtu==1, logit(0.99), turn.dist.noNA$lBJtu)
+
+turn.dist.noNA$lBJtu.sc <- scale(turn.dist.noNA$lBJtu, center=T, scale=T)
+turn.dist.noNA$ljacc.sc <- scale(turn.dist.noNA$ljacc, center=T, scale=T)
+head(turn.dist.noNA)
+
+## model fits 
+turn.fit.dat <- na.omit(data.frame(lBJtu.sc = turn.dist.noNA$lBJtu.sc,
+                                   ljacc.sc = turn.dist.noNA$ljacc.sc, ljacc.sc2 = turn.dist.noNA$ljacc.sc^2))
+turn.fit1.sc <- lm(lBJtu.sc ~ ljacc.sc, data=turn.fit.dat)
+summary(turn.fit1.sc)
+turn.fit2.sc <- lm(lBJtu.sc ~ ljacc.sc + ljacc.sc2, data=turn.fit.dat)
+summary(turn.fit2.sc)
+
+turn.AICc <- AICc(turn.fit1.sc, turn.fit2.sc)
+turn.dAICc <- delta.AIC(turn.AICc)
+turn.wAICc <- weight.AIC(turn.dAICc)
+turn.ER <- turn.wAICc[2]/turn.wAICc[1]
+turn.ER
+
+# export
+setwd("~/Documents/Papers/Biogeography/Aus Isl traits/out")
+write.csv(turn.dist.noNA, "av_turnover_dist.csv", row.names=F)
+
+## export plot-specific files
+## trait turnover-distance
+head(turn.dist.noNA)
+av.traitturn.dist <- data.frame(distkm = turn.dist.noNA$distkm,
+                               BJtu = turn.dist.noNA$BJtu, lBJtu = turn.dist.noNA$lBJtu)
+head(av.traitturn.dist)
+dim(av.traitturn.dist)
+
+# export
+setwd("~/Documents/Papers/Biogeography/Aus Isl traits/out")
+write.csv(av.traitturn.dist, "avtraitturndist.csv", row.names=F)
+
+## trait turnover-SR turnover
+head(turn.dist.noNA)
+av.traitturn.SRturn <- data.frame(ljacc = turn.dist.noNA$ljacc,
+                                lBJtu = turn.dist.noNA$lBJtu)
+av.traitturn.SRturn$ljacc <- ifelse(turn.dist.noNA$jacc == 1, NA, av.traitturn.SRturn$ljacc)
+av.traitturn.SRturn$ljacc <- ifelse(turn.dist.noNA$jacc == 0, NA, av.traitturn.SRturn$ljacc)
+
+head(av.traitturn.SRturn)
+dim(av.traitturn.SRturn)
+
+# export
+setwd("~/Documents/Papers/Biogeography/Aus Isl traits/out")
+write.csv(av.traitturn.SRturn, "avtraitturnSRturn.csv", row.names=F)
+
+
+
+# nestedness
+nest <- jdf[,names(jdf)%in%c("Place1","Place2","BJne")]
+head(nest)
+dim(nest)
+str(nest)
+
+# rename Place1 and Place2, and make integer
+nest$Place1 <- as.integer(as.character(nest$Place1))
+nest$Place2 <- as.integer(as.character(nest$Place2))
+head(nest)
+colnames(nest) <- c("TargetFID", "FID", "BJne")
+head(nest)
+
+# merge with mam.Jacc.melt to get distances
+str(mam.Jacc.melt)
+nest.dist <- merge(nest, av.Jacc.melt,
+                   by=c("TargetFID","FID"), all.x=T)
+dim(nest.dist)
+head(nest.dist)
+
+nest.dist.noNA <- na.omit(nest.dist)
+dim(nest.dist.noNA)
+
+
+## plot trait nestedness against distance with ggplot2
+av.nest.dist.plot <- ggplot(nest.dist.noNA, aes(x=distkm, y=logit(BJne))) +
+  geom_point() +
+  geom_smooth(method="lm", se=T, color="blue") +
+  #scale_x_log10() +
+  xlab("straight-line distance between islands (km)") +
+  ylab("logit trait Jaccard nestedness") +
+  theme_minimal()
+av.nest.dist.plot
+
+av.nest.jacc.plot <- ggplot(nest.dist.noNA, aes(x=ljacc, y=logit(BJne))) +
+  geom_point() +
+  geom_smooth(method="lm", se=T, color="blue") +
+  #geom_smooth(method="gam", se=T, color="red") +
+  #scale_x_log10() +
+  xlab("logit Jaccard's index of species dissimilarity") +
+  ylab("logit trait Jaccard nestedness") +
+  theme_minimal()
+av.nest.jacc.plot
+
+# fix logit Jaccard's
+nest.dist.noNA$ljacc <- ifelse(nest.dist.noNA$jacc ==0, logit(0.01), nest.dist.noNA$ljacc)
+nest.dist.noNA$ljacc <- ifelse(nest.dist.noNA$jacc ==1, logit(0.99), nest.dist.noNA$ljacc)
+head(nest.dist.noNA)
+
+nest.dist.noNA$lBJne <- ifelse(nest.dist.noNA$BJne==0, logit(0.01), logit(nest.dist.noNA$BJne))
+nest.dist.noNA$lBJne <- ifelse(nest.dist.noNA$BJne==1, logit(0.99), nest.dist.noNA$lBJne)
+
+nest.dist.noNA$lBJne.sc <- scale(nest.dist.noNA$lBJne, center=T, scale=T)
+nest.dist.noNA$ljacc.sc <- scale(nest.dist.noNA$ljacc, center=T, scale=T)
+head(nest.dist.noNA)
+
+## model fits 
+nest.fit.dat <- na.omit(data.frame(lBJne.sc = nest.dist.noNA$lBJne.sc,
+                                   ljacc.sc = nest.dist.noNA$ljacc.sc, ljacc.sc2 = nest.dist.noNA$ljacc.sc^2))
+nest.fit1.sc <- lm(lBJne.sc ~ ljacc.sc, data=nest.fit.dat)
+summary(nest.fit1.sc)
+nest.fit2.sc <- lm(lBJne.sc ~ ljacc.sc + ljacc.sc2, data=nest.fit.dat)
+summary(nest.fit2.sc)
+
+nest.AICc <- AICc(nest.fit1.sc, nest.fit2.sc)
+nest.dAICc <- delta.AIC(nest.AICc)
+nest.wAICc <- weight.AIC(nest.dAICc)
+nest.ER <- nest.wAICc[2]/nest.wAICc[1]
+nest.ER
+
+# export
+setwd("~/Documents/Papers/Biogeography/Aus Isl traits/out")
+write.csv(nest.dist.noNA, "av_nestedness_dist.csv", row.names=F)
+
+setwd("~/Documents/Papers/Biogeography/Aus Isl traits/out")
+av_turnover_dist <- read.csv("av_turnover_dist.csv")
+av_nestedness_dist <- read.csv("av_nestedness_dist.csv")
+
+## combine
+head(av_turnover_dist)
+head(av_nestedness_dist)
+
+av_tturnnest_dist <- merge(av_turnover_dist, av_nestedness_dist,
+                            by=c("FID","TargetFID"), all=T)
+dim(av_tturnnest_dist)
+head(av_tturnnest_dist)
+
+av_tJacc_dist <- na.omit(data.frame(FID=av_tturnnest_dist$FID, TargetFID=av_tturnnest_dist$TargetFID,
+                                     SRjacc=av_tturnnest_dist$jacc.x,
+                                     tjacc=av_tturnnest_dist$BJtu+av_tturnnest_dist$BJne,
+                                     tBJtu=av_tturnnest_dist$BJtu, tBJne=av_tturnnest_dist$BJne,
+                                     distkm=av_tturnnest_dist$distkm.x))
+dim(av_tJacc_dist)
+head(av_tJacc_dist)
+
+## remove tjacc = 0 or 1
+av_tJacc_dist2 <- av_tJacc_dist[av_tJacc_dist$tjacc>0 & av_tJacc_dist$tjacc<1, ]
+dim(av_tJacc_dist2)
+head(av_tJacc_dist2)
+
+## plot trait Jaccard by dist in ggplot2
+av.tjacc.dist.plot <- ggplot(av_tJacc_dist2, aes(x=distkm, y=logit(tjacc))) +
+  geom_point() +
+  geom_smooth(method="lm", se=T, color="blue") +
+  #geom_smooth(method="gam", se=T, color="red") +
+  #scale_x_log10() +
+  xlab("straight-line distance between islands (km)") +
+  ylab("logit trait Jaccard's index of dissimilarity") +
+  theme_minimal()
+av.tjacc.dist.plot
+
+## fit scaled values in linear model
+av_tJacc_dist2$ltjacc <- logit(av_tJacc_dist2$tjacc)
+av_tJacc_dist2$ltjacc.sc <- scale(logit(av_tJacc_dist2$tjacc), center=T, scale=T)
+av_tJacc_dist2$distkm.sc <- scale(av_tJacc_dist2$distkm, center=T, scale=T)
+
+av.tjacc.dist.fit <- lm(ltjacc.sc ~ distkm.sc, data=av_tJacc_dist2)
+summary(av.tjacc.dist.fit)
+
+
+## plot trait turnover by dist in ggplot2
+av.tturn.dist.plot <- ggplot(av_tJacc_dist2, aes(x=distkm, y=logit(tBJtu))) +
+  geom_point() +
+  geom_smooth(method="lm", se=T, color="blue") +
+  #geom_smooth(method="gam", se=T, color="red") +
+  #scale_x_log10() +
+  xlab("straight-line distance between islands (km)") +
+  ylab("logit trait turnover") +
+  theme_minimal()
+av.tturn.dist.plot
+
+## fit scaled values in linear model
+av_tJacc_dist2$ltBJtu.sc <- scale(logit(av_tJacc_dist2$tBJtu), center=T, scale=T)
+
+av.tBJtu.dist.fit <- lm(ltBJtu.sc ~ distkm.sc, data=av_tJacc_dist2)
+summary(av.tBJtu.dist.fit)
+
+## plot trait nestedness by dist in ggplot2
+av.tnest.dist.plot <- ggplot(av_tJacc_dist2, aes(x=distkm, y=logit(tBJne))) +
+  geom_point() +
+  geom_smooth(method="lm", se=T, color="blue") +
+  #geom_smooth(method="gam", se=T, color="red") +
+  #scale_x_log10() +
+  xlab("straight-line distance between islands (km)") +
+  ylab("logit trait nestedness") +
+  theme_minimal()
+av.tnest.dist.plot
+
+# export
+setwd("~/Documents/Papers/Biogeography/Aus Isl traits/out")
+write.csv(av_tJacc_dist2, "av_trait_jaccard_dist.csv", row.names=F)
+
+
+
+## examine relationship between trait turnover/nestedness and difference in island size/isolation
+## mammals
+# trait turnover & nestedness
+setwd("~/Documents/Papers/Biogeography/Aus Isl traits/out")
+mam.turn.dist.noNA <- read.csv("mam_turnover_dist.csv")
+mam.nest.dist.noNA <- read.csv("mam_nestedness_dist.csv")
+
+# create trait turnover/nestedness dataframe
+head(mam.turn.dist.noNA)
+head(mam.nest.dist.noNA)
+dim(mam.turn.dist.noNA)
+dim(mam.nest.dist.noNA)
+mam.turn.nest <- data.frame(TargetFID=mam.turn.dist.noNA$TargetFID, FID=mam.turn.dist.noNA$FID,
+                            BJtu=mam.turn.dist.noNA$BJtu, BJne=mam.nest.dist.noNA$BJne)
+head(mam.turn.nest)
+
+# island size and isolation
+ausisl_A_I <- data.frame(FID=ausisldatcorr$FID, areakm2=ausisldatcorr$area_2/1e6, 
+                         distkm=ausisldatcorr$distance/1000)
+head(ausisl_A_I)
+
+# merge with trait turnover/nestedness data
+mam.turn.nest.AI1 <- merge(mam.turn.nest, ausisl_A_I, by="FID", all.x=T)
+head(mam.turn.nest.AI1)
+colnames(mam.turn.nest.AI1) <- c("FID", "TargetFID", "BJtu", "BJne", "areakm2_FID", "distkm_FID")
+mam.turn.nest.AI2 <- merge(mam.turn.nest.AI1, ausisl_A_I, by.x="TargetFID", by.y="FID", all.x=T)
+head(mam.turn.nest.AI2)
+colnames(mam.turn.nest.AI2) <- c("TargetFID", "FID", "BJtu", "BJne", "areakm2_FID", "distkm_FID",
+                                 "areakm2_TargetFID", "distkm_TargetFID")
+head(mam.turn.nest.AI2)
+
+## calculate differences in area and isolation between island pairs
+mam.turn.nest.AI2$area_diff <- mam.turn.nest.AI2$areakm2_FID - mam.turn.nest.AI2$areakm2_TargetFID
+mam.turn.nest.AI2$dist_diff <- mam.turn.nest.AI2$distkm_FID - mam.turn.nest.AI2$distkm_TargetFID
+head(mam.turn.nest.AI2)
+hist(mam.turn.nest.AI2$area_diff)
+hist(mam.turn.nest.AI2$dist_diff)
+
+## plot trait turnover against area_diff
+mam.turn.area.plot <- ggplot(mam.turn.nest.AI2, aes(x=abs(area_diff), y=logit(BJtu))) +
+  geom_point() +
+  geom_smooth(method="lm", se=T, color="blue") +
+  scale_x_log10() +
+  xlab("log10 absolute difference in island area (km2)") +
+  ylab("logit trait Jaccard turnover") +
+  theme_minimal()
+mam.turn.area.plot
+
+mam.turn.area.fit <- lm(logit(BJtu) ~ log10(abs(area_diff)), data=mam.turn.nest.AI2)
+summary(mam.turn.area.fit)
+
+## plot trait turnover against dist_diff
+mam.turn.dist.plot <- ggplot(mam.turn.nest.AI2, aes(x=abs(dist_diff), y=logit(BJtu))) +
+  geom_point() +
+  geom_smooth(method="lm", se=T, color="blue") +
+  scale_x_log10() +
+  xlab("log10 absolute difference in island isolation (km)") +
+  ylab("logit trait Jaccard turnover") +
+  theme_minimal()
+mam.turn.dist.plot
+
+mam.turn.dist.fit <- lm(logit(BJtu) ~ log10(abs(dist_diff)), data=mam.turn.nest.AI2)
+summary(mam.turn.dist.fit)
+
+## plot trait nestedness against area_diff
+mam.nest.area.plot <- ggplot(mam.turn.nest.AI2, aes(x=abs(area_diff), y=logit(BJne))) +
+  geom_point() +
+  geom_smooth(method="lm", se=T, color="blue") +
+  scale_x_log10() +
+  xlab("log10 absolute difference in island area (km2)") +
+  ylab("logit trait Jaccard nestedness") +
+  theme_minimal()
+mam.nest.area.plot
+
+mam.nest.area.fit <- lm(logit(BJne) ~ log10(abs(area_diff)), data=mam.turn.nest.AI2)
+summary(mam.nest.area.fit)
+
+## plot trait nestedness against dist_diff
+mam.nest.dist.plot <- ggplot(mam.turn.nest.AI2, aes(x=abs(dist_diff), y=logit(BJne))) +
+  geom_point() +
+  geom_smooth(method="lm", se=T, color="blue") +
+  scale_x_log10() +
+  xlab("log10 absolute difference in island isolation (km)") +
+  ylab("logit trait Jaccard nestedness") +
+  theme_minimal()
+mam.nest.dist.plot
+
+mam.nest.dist.fit <- lm(logit(BJne) ~ log10(abs(dist_diff)), data=mam.turn.nest.AI2)
+summary(mam.nest.dist.fit)
+
+## transforms for export
+range(mam.turn.nest.AI2$BJtu)
+range(mam.turn.nest.AI2$BJne)
+
+# remove BJtu values = 1
+mam.turn.nest.AI3 <- mam.turn.nest.AI2
+mam.turn.nest.AI3$lBJtu <- logit(mam.turn.nest.AI3$BJtu)
+mam.turn.nest.AI3$lBJne <- logit(mam.turn.nest.AI3$BJne)
+mam.turn.nest.AI3$labsarea_diff <- log10(abs(mam.turn.nest.AI3$area_diff))
+mam.turn.nest.AI3$labsdist_diff <- log10(abs(mam.turn.nest.AI3$dist_diff))
+head(mam.turn.nest.AI3)
+
+# export
+setwd("~/Documents/Papers/Biogeography/Aus Isl traits/out")
+write.csv(mam.turn.nest.AI3, "mam_turn_nest_AIdiffs.csv", row.names=F)
+
+
+
+########
+## birds
+# trait turnover & nestedness
+setwd("~/Documents/Papers/Biogeography/Aus Isl traits/out")
+av.turn.dist.noNA <- read.csv("av_turnover_dist.csv")
+av.nest.dist.noNA <- read.csv("av_nestedness_dist.csv")
+
+# create trait turnover/nestedness dataframe
+head(av.turn.dist.noNA)
+head(av.nest.dist.noNA)
+dim(av.turn.dist.noNA)
+dim(av.nest.dist.noNA)
+av.turn.nest <- data.frame(TargetFID=av.turn.dist.noNA$TargetFID, FID=av.turn.dist.noNA$FID,
+                            BJtu=av.turn.dist.noNA$BJtu, BJne=av.nest.dist.noNA$BJne)
+head(av.turn.nest)
+
+# island size and isolation
+ausisl_A_I <- data.frame(FID=ausisldatcorr$FID, areakm2=ausisldatcorr$area_2/1e6, 
+                         distkm=ausisldatcorr$distance/1000)
+head(ausisl_A_I)
+
+# merge with trait turnover/nestedness data
+av.turn.nest.AI1 <- merge(av.turn.nest, ausisl_A_I, by="FID", all.x=T)
+head(av.turn.nest.AI1)
+colnames(av.turn.nest.AI1) <- c("FID", "TargetFID", "BJtu", "BJne", "areakm2_FID", "distkm_FID")
+av.turn.nest.AI2 <- merge(av.turn.nest.AI1, ausisl_A_I, by.x="TargetFID", by.y="FID", all.x=T)
+head(av.turn.nest.AI2)
+colnames(av.turn.nest.AI2) <- c("TargetFID", "FID", "BJtu", "BJne", "areakm2_FID", "distkm_FID",
+                                 "areakm2_TargetFID", "distkm_TargetFID")
+head(av.turn.nest.AI2)
+dim(av.turn.nest.AI2)
+
+## calculate differences in area and isolation between island pairs
+av.turn.nest.AI2$area_diff <- av.turn.nest.AI2$areakm2_FID - av.turn.nest.AI2$areakm2_TargetFID
+av.turn.nest.AI2$dist_diff <- av.turn.nest.AI2$distkm_FID - av.turn.nest.AI2$distkm_TargetFID
+head(av.turn.nest.AI2)
+hist(av.turn.nest.AI2$area_diff)
+hist(av.turn.nest.AI2$dist_diff)
+
+## plot trait turnover against area_diff
+av.turn.area.plot <- ggplot(av.turn.nest.AI2, aes(x=abs(area_diff), y=logit(BJtu))) +
+  geom_point() +
+  geom_smooth(method="lm", se=T, color="blue") +
+  scale_x_log10() +
+  xlab("log10 absolute difference in island area (km2)") +
+  ylab("logit trait Jaccard turnover") +
+  theme_minimal()
+av.turn.area.plot
+
+range(av.turn.nest.AI2$BJtu)
+range(av.turn.nest.AI2$area_diff)
+
+# remove BJtu values = 1
+av.turn.nest.AI3 <- av.turn.nest.AI2[av.turn.nest.AI2$BJtu < 1, ]
+
+av.turn.area.fit <- lm((BJtu) ~ log10(abs(area_diff)), data=av.turn.nest.AI3)
+summary(av.turn.area.fit)
+
+## plot trait turnover against dist_diff
+av.turn.dist.plot <- ggplot(av.turn.nest.AI2, aes(x=abs(dist_diff), y=logit(BJtu))) +
+  geom_point() +
+  geom_smooth(method="lm", se=T, color="blue") +
+  scale_x_log10() +
+  xlab("log10 absolute difference in island isolation (km)") +
+  ylab("logit trait Jaccard turnover") +
+  theme_minimal()
+av.turn.dist.plot
+
+av.turn.dist.fit <- lm(logit(BJtu) ~ log10(abs(dist_diff)), data=av.turn.nest.AI3)
+summary(av.turn.dist.fit)
+
+## plot trait nestedness against area_diff
+av.nest.area.plot <- ggplot(av.turn.nest.AI2, aes(x=abs(area_diff), y=logit(BJne))) +
+  geom_point() +
+  geom_smooth(method="lm", se=T, color="blue") +
+  scale_x_log10() +
+  xlab("log10 absolute difference in island area (km2)") +
+  ylab("logit trait Jaccard nestedness") +
+  theme_minimal()
+av.nest.area.plot
+
+# remove BJne values = 0
+av.turn.nest.AI4 <- av.turn.nest.AI2[av.turn.nest.AI2$BJne > 0, ]
+
+av.nest.area.fit <- lm(logit(BJne) ~ log10(abs(area_diff)), data=av.turn.nest.AI4)
+summary(av.nest.area.fit)
+
+## plot trait nestedness against dist_diff
+av.nest.dist.plot <- ggplot(av.turn.nest.AI2, aes(x=abs(dist_diff), y=logit(BJne))) +
+  geom_point() +
+  geom_smooth(method="lm", se=T, color="blue") +
+  scale_x_log10() +
+  xlab("log10 absolute difference in island isolation (km)") +
+  ylab("logit trait Jaccard nestedness") +
+  theme_minimal()
+av.nest.dist.plot
+
+
+## transforms for export
+# remove BJtu values = 1
+av.turn.nest.AI5 <- av.turn.nest.AI4[av.turn.nest.AI4$BJtu < 1, ]
+head(av.turn.nest.AI5)
+av.turn.nest.AI5$lBJtu <- logit(av.turn.nest.AI5$BJtu)
+av.turn.nest.AI5$lBJne <- logit(av.turn.nest.AI5$BJne)
+av.turn.nest.AI5$labsarea_diff <- log10(abs(av.turn.nest.AI5$area_diff))
+av.turn.nest.AI5$labsdist_diff <- log10(abs(av.turn.nest.AI5$dist_diff))
+head(av.turn.nest.AI5)
+
+range(av.turn.nest.AI5$lBJtu)
+range(av.turn.nest.AI5$lBJne)
+range(av.turn.nest.AI5$labsarea_diff)
+
+# export
+setwd("~/Documents/Papers/Biogeography/Aus Isl traits/out")
+write.csv(av.turn.nest.AI5, "av_turn_nest_AIdiffs.csv", row.names=F)
+
+
+
+## boosted regression trees examining nonlinearity in relationship between trait turnover and species turnover
+## mammals
+setwd("~/Documents/Papers/Biogeography/Aus Isl traits/out")
+mam.turn.dist.noNA <- read.csv("mam_turnover_dist.csv")
+head(mam.turn.dist.noNA)
+dim(mam.turn.dist.noNA)
+hist(mam.turn.dist.noNA$lBJtu.sc)
+hist(mam.turn.dist.noNA$ljacc.sc)
+
+## redo ljacc
+mam.turn.dist.noNA$ljacc <- ifelse(mam.turn.dist.noNA$jacc ==0, logit(0.02), mam.turn.dist.noNA$ljacc)
+mam.turn.dist.noNA$ljacc <- ifelse(mam.turn.dist.noNA$jacc ==1, logit(0.98), mam.turn.dist.noNA$ljacc)
+mam.turn.dist.noNA$ljacc.sc <- scale(mam.turn.dist.noNA$ljacc, center=T, scale=T)
+head(mam.turn.dist.noNA)
+hist(mam.turn.dist.noNA$ljacc.sc)
+
+# remove jacc == 1 or 0
+mam.turn.dist.noNA2 <- na.omit(mam.turn.dist.noNA[mam.turn.dist.noNA$jacc > 0 & mam.turn.dist.noNA$jacc < 1, ])
+head(mam.turn.dist.noNA2)
+dim(mam.turn.dist.noNA2)
+
+resp.ttst <- which(colnames(mam.turn.dist.noNA2) == 'lBJtu.sc')
+pred.ttst <- which(colnames(mam.turn.dist.noNA2) == 'ljacc.sc')
+
+mamtt_st.brt <- gbm.step(mam.turn.dist.noNA2, gbm.x = attr(mam.turn.dist.noNA2, "names")[pred.ttst],
+                         gbm.y = attr(mam.turn.dist.noNA2, "names")[resp.ttst], family="gaussian", max.trees=100000,
+                         tolerance = 0.002, learning.rate = 0.001, bag.fraction=0.75,
+                         tree.complexity = 2, silent=F, tolerance.method = "auto")
+summary(mamtt_st.brt)
+
+mamtt_st.brt.CV.cor <- 100 * mamtt_st.brt$cv.statistics$correlation.mean
+mamtt_st.brt.CV.cor.se <- 100 * mamtt_st.brt$cv.statistics$correlation.se
+print(c(mamtt_st.brt.CV.cor, mamtt_st.brt.CV.cor.se))
+
+## plot partial dependence plots
+gbm.plot(mamtt_st.brt, variable.no=1, smooth=T, rug=T, common.scale=T, write.title=F, show.contrib=T, 
+         x.label="Jaccard's index of species dissimilarity", y.label="scaled logit Jaccard's turnover of traits", plot.layout=c(1,1))
+
+## violin plot of lBJtu.sc for jacc == 1
+mam.turn.dist.noNA.j1 <- mam.turn.dist.noNA[mam.turn.dist.noNA$jacc == 1, ]
+head(mam.turn.dist.noNA.j1)
+dim(mam.turn.dist.noNA.j1)
+
+# violin plot in ggplot2 with points
+mam.turn.dist.noNA.j1.plot2 <- ggplot(mam.turn.dist.noNA.j1, aes(x=factor(1), y=BJtu)) +
+  geom_violin(fill="lightblue", color='lightblue', draw_quantiles = F) +
+  #geom_boxplot(width=0.1, position=position_dodge(0.9), outlier.shape=NA) +
+  #geom_jitter() +
+  ggforce::geom_sina(alpha=0.5, color="darkblue", size=1) +
+  xlab("Jaccard's index of species dissimilarity = 1") +
+  ylab("Jaccard's turnover of traits") +
+  theme_minimal() +
+  theme(axis.text.x=element_blank(),
+        axis.ticks.x=element_blank())
+mam.turn.dist.noNA.j1.plot2
+
+
+## birds
+setwd("~/Documents/Papers/Biogeography/Aus Isl traits/out")
+av.turn.dist.noNA <- read.csv("av_turnover_dist.csv")
+head(av.turn.dist.noNA)
+dim(av.turn.dist.noNA)
+hist(av.turn.dist.noNA$lBJtu.sc)
+hist(av.turn.dist.noNA$ljacc.sc)
+
+## redo ljacc
+av.turn.dist.noNA$ljacc <- ifelse(av.turn.dist.noNA$jacc ==0, logit(0.02), av.turn.dist.noNA$ljacc)
+av.turn.dist.noNA$ljacc <- ifelse(av.turn.dist.noNA$jacc ==1, logit(0.98), av.turn.dist.noNA$ljacc)
+av.turn.dist.noNA$ljacc.sc <- scale(av.turn.dist.noNA$ljacc, center=T, scale=T)
+head(av.turn.dist.noNA)
+hist(av.turn.dist.noNA$ljacc.sc)
+
+# remove jacc == 1 or 0
+av.turn.dist.noNA2 <- na.omit(av.turn.dist.noNA[av.turn.dist.noNA$jacc > 0 & av.turn.dist.noNA$jacc < 1, ])
+head(av.turn.dist.noNA2)
+dim(av.turn.dist.noNA2)
+
+resp.ttst <- which(colnames(av.turn.dist.noNA2) == 'lBJtu.sc')
+pred.ttst <- which(colnames(av.turn.dist.noNA2) == 'ljacc.sc')
+
+avtt_st.brt <- gbm.step(av.turn.dist.noNA2, gbm.x = attr(av.turn.dist.noNA2, "names")[pred.ttst],
+                         gbm.y = attr(av.turn.dist.noNA2, "names")[resp.ttst], family="gaussian", max.trees=100000,
+                         tolerance = 0.002, learning.rate = 0.001, bag.fraction=0.75,
+                         tree.complexity = 2, silent=F, tolerance.method = "auto")
+summary(avtt_st.brt)
+
+avtt_st.brt.CV.cor <- 100 * avtt_st.brt$cv.statistics$correlation.mean
+avtt_st.brt.CV.cor.se <- 100 * avtt_st.brt$cv.statistics$correlation.se
+print(c(avtt_st.brt.CV.cor, avtt_st.brt.CV.cor.se))
+
+## plot partial dependence plots
+gbm.plot(avtt_st.brt, variable.no=1, smooth=T, rug=T, common.scale=T, write.title=F, show.contrib=T, 
+         x.label="Jaccard's index of species dissimilarity", y.label="scaled logit Jaccard's turnover of traits", plot.layout=c(1,1))
+
+## violin plot of lBJtu.sc for jacc == 1
+av.turn.dist.noNA.j1 <- av.turn.dist.noNA[av.turn.dist.noNA$jacc == 1, ]
+head(av.turn.dist.noNA.j1)
+dim(av.turn.dist.noNA.j1)
+
+# violin plot in ggplot2 with points
+av.turn.dist.noNA.j1.plot2 <- ggplot(av.turn.dist.noNA.j1, aes(x=factor(1), y=BJtu)) +
+  geom_violin(fill="pink", color='pink', draw_quantiles = F) +
+  #geom_boxplot(width=0.1, position=position_dodge(0.9), outlier.shape=NA) +
+  #geom_jitter() +
+  ggforce::geom_sina(alpha=0.1, color="darkred", size=1) +
+  xlab("Jaccard's index of species dissimilarity = 1") +
+  ylab("Jaccard's turnover of traits") +
+  theme_minimal() +
+  theme(axis.text.x=element_blank(),
+        axis.ticks.x=element_blank())
+av.turn.dist.noNA.j1.plot2
+
+
+
+#####################################################################################
+## compute turnover and nestedness components of beta diversity for species richness
+
+library(betapart)
+
+## mammals
+head(mam_pres_mat_df_noZero)
+mam_pres_mat_adj <- mam_pres_mat_df_noZero[,-1]
+
+## adjust values to presence (1) or absence (0)
+mam_pres_mat_adj[mam_pres_mat_adj > 0] <- 1
+rownames(mam_pres_mat_adj) <- mam_pres_mat_df_noZero$FID
+head(mam_pres_mat_adj)
+
+# computes 3 multiple-site dissimilarities accounting for spatial turnover and nestedness components
+## of beta diversity, and the sum of both values
+FID1.ex <- 1
+FID2.ex <- 4
+mam_beta_multi <- beta.multi(mam_pres_mat_adj[c(FID1.ex,FID2.ex),], index.family="jaccard")
+mam_beta_multi
+
+head(mam.Jacc.df)
+row.ex <- which(mam.Jacc.df$FID == as.numeric(rownames(mam_pres_mat_adj[c(FID1.ex,FID2.ex),])[1]))
+col.ex <- which(as.numeric(colnames(mam.Jacc.df[,-1])) == as.numeric(rownames(mam_pres_mat_adj[c(FID1.ex,FID2.ex),])[2]))
+mam.Jacc.df[row.ex, col.ex+1]
+
+## cycle through all pairs of islands
+SRoverlap_stats_list_mam <- list()
+for(i in 1:(nrow(mam_pres_mat_adj)-1)) {
+  for(j in (i+1):nrow(mam_pres_mat_adj)) {
+    mam_beta_multi <- beta.multi(mam_pres_mat_adj[c(i,j),], index.family="jaccard")
+    comparison <- paste(rownames(mam_pres_mat_adj[c(i,j),])[1], "vs", rownames(mam_pres_mat_adj[c(i,j),])[2], sep="_")
+    SRoverlap_stats_list_mam[[comparison]] <- list(comparison=comparison, jaccard=mam_beta_multi$beta.JAC,
+                                                 turnover=mam_beta_multi$beta.JTU,
+                                                 nestedness=mam_beta_multi$beta.JNE)
+    # print % progress
+       print(paste("% complete", comparison, "(", 
+                  round(100 * (i-1)/nrow(mam_pres_mat_adj) + 100 * (j-1)/
+                          (nrow(mam_pres_mat_adj)*(nrow(mam_pres_mat_adj)-1)/2), 2), "% )", sep=" "))
+  } # end j
+} # end i
+length(SRoverlap_stats_list_mam)
+str(SRoverlap_stats_list_mam)
+
+# decompose SRoverlap_stats_list_mam to a dataframe where each list element becomes a row-column pair
+names(SRoverlap_stats_list_mam)
+FIDsplit_comparison_mam <- strsplit(names(SRoverlap_stats_list_mam), "_vs_")
+SRoverlap_stats_df <- data.frame(TargetFID=sapply(FIDsplit_comparison_mam, `[`, 1 ),
+                                 FID=sapply(FIDsplit_comparison_mam, `[`, 2),
+                                 jaccard=sapply(SRoverlap_stats_list_mam, function(x) x$jaccard),
+                                 turnover=sapply(SRoverlap_stats_list_mam, function(x) x$turnover),
+                                 nestedness=sapply(SRoverlap_stats_list_mam, function(x) x$nestedness))
+
+head(SRoverlap_stats_df)
+
+# reset row names
+rownames(SRoverlap_stats_df) <- NULL
+
+## remove FIDs that are the same
+SRoverlap_stats_df_nosame <- SRoverlap_stats_df[SRoverlap_stats_df$FID != SRoverlap_stats_df$TargetFID, ]
+dim(SRoverlap_stats_df_nosame)
+dim(SRoverlap_stats_df)
+head(SRoverlap_stats_df_nosame)
+
+# change FIDs and TargetIDs to integer
+SRoverlap_stats_df_nosame$FID <- as.integer(SRoverlap_stats_df_nosame$FID)
+SRoverlap_stats_df_nosame$TargetFID <- as.integer(SRoverlap_stats_df_nosame$TargetFID)
+str(SRoverlap_stats_df_nosame)
+dim(SRoverlap_stats_df_nosame)
+
+## remove identical pairs
+SRoverlap_stats_df_noIdent <- SRoverlap_stats_df_nosame[!duplicated(t(apply(SRoverlap_stats_df_nosame, 1, sort))), ]
+dim(SRoverlap_stats_df_noIdent)
+
+## merge with mam.Jacc.melt to get distances
+str(mam.Jacc.melt)
+mam.SRoverlap.dist <- merge(SRoverlap_stats_df_noIdent, mam.Jacc.melt,
+                   by=c("FID","TargetFID"), all.x=T)
+dim(mam.SRoverlap.dist)
+head(mam.SRoverlap.dist)
+plot(mam.SRoverlap.dist$jaccard, mam.SRoverlap.dist$jacc) # sanity check
+plot(mam.SRoverlap.dist$turnover, mam.SRoverlap.dist$jaccard) # sanity check
+
+## merge with mam trait turnover results
+setwd("~/Documents/Papers/Biogeography/Aus Isl traits/out")
+mam_tturn_dist <- read.csv("mam_turnover_dist.csv", header=T)
+head(mam_tturn_dist)
+
+# merge
+mam.SRoverlap.tturn.dist <- merge(mam.SRoverlap.dist, mam_tturn_dist,
+                                 by=c("FID","TargetFID"), all.x=T)
+dim(mam.SRoverlap.tturn.dist)
+head(mam.SRoverlap.tturn.dist)
+
+# remove NAs
+mam.SRoverlap.tturn.dist.noNA <- na.omit(mam.SRoverlap.tturn.dist)
+dim(mam.SRoverlap.tturn.dist.noNA)
+head(mam.SRoverlap.tturn.dist.noNA)
+
+## plot trait turnover by species turnover in ggplot2
+range(mam.SRoverlap.tturn.dist.noNA$turnover)
+range(mam.SRoverlap.tturn.dist.noNA$BJtu)
+
+# remove turnover values = 0 or 1
+mam.SRoverlap.tturn.dist.noNA01 <- mam.SRoverlap.tturn.dist.noNA[mam.SRoverlap.tturn.dist.noNA$turnover > 0 &
+                                                                   mam.SRoverlap.tturn.dist.noNA$turnover < 1, ]  
+# scale turnover
+mam.SRoverlap.tturn.dist.noNA01$lturnover.sc <- scale(logit(mam.SRoverlap.tturn.dist.noNA01$turnover), center=T, scale=T)
+head(mam.SRoverlap.tturn.dist.noNA01)
+
+mam.SRturn.tturn.plot <- ggplot(mam.SRoverlap.tturn.dist.noNA01, aes(x=lturnover.sc, y=lBJtu.sc)) +
+  geom_point() +
+  geom_smooth(method="lm", se=T, color="blue") +
+  geom_smooth(method="lm", formula = y ~ poly(x, 2), se=T, color = "red") +
+  xlab("scaled logit species turnover") +
+  ylab("scaled logit trait turnover") +
+  theme_minimal()
+mam.SRturn.tturn.plot
+
+fit.mam.SRturn.tturn <- lm(lBJtu.sc ~ lturnover.sc, data=mam.SRoverlap.tturn.dist.noNA01)
+summary(fit.mam.SRturn.tturn)
+
+fit.mam.SRturn.tturn2 <- lm(lBJtu.sc ~ poly(lturnover.sc,2), data=mam.SRoverlap.tturn.dist.noNA01)
+summary(fit.mam.SRturn.tturn2)
+
+fit.mam.SRturn.tturn.AICc <- AICc(fit.mam.SRturn.tturn, fit.mam.SRturn.tturn2)
+fit.mam.SRturn.tturn.dAICc <- delta.AIC(fit.mam.SRturn.tturn.AICc)
+fit.mam.SRturn.tturn.wAICc <- weight.AIC(fit.mam.SRturn.tturn.dAICc)
+fit.mam.SRturn.tturn.ER <- fit.mam.SRturn.tturn.wAICc[2]/fit.mam.SRturn.tturn.wAICc[1]
+fit.mam.SRturn.tturn.ER
+
+
+## boosted regression tree analysis
+head(mam.SRoverlap.tturn.dist.noNA01)
+which(colnames(mam.SRoverlap.tturn.dist.noNA01)=="lturnover.sc")
+which(colnames(mam.SRoverlap.tturn.dist.noNA01)=="lBJtu.sc")
+
+mam.tturn.SRturn.brt <- gbm.step(mam.SRoverlap.tturn.dist.noNA01, gbm.x = attr(mam.SRoverlap.tturn.dist.noNA01, "names")[c(16)],
+                         gbm.y = attr(mam.SRoverlap.tturn.dist.noNA01, "names")[14], family="gaussian", max.trees=100000,
+                         tolerance = 0.0002, learning.rate = 0.0005, bag.fraction=0.75,
+                         tree.complexity = 2, silent=F, tolerance.method = "auto")
+summary(mam.tturn.SRturn.brt)
+
+mam.tturn.SRturn.brt.CV.cor <- 100 * mam.tturn.SRturn.brt$cv.statistics$correlation.mean
+mam.tturn.SRturn.brt.CV.cor.se <- 100 * mam.tturn.SRturn.brt$cv.statistics$correlation.se
+print(c(mam.tturn.SRturn.brt.CV.cor, mam.tturn.SRturn.brt.CV.cor.se))
+
+## plot partial dependence plots
+gbm.plot(mam.tturn.SRturn.brt, variable.no=1, smooth=T, rug=T, common.scale=T, write.title=F, show.contrib=T, 
+         y.label="scaled logit trait turnover", x.label="scaled logit species turnover", plot.layout=c(1,1))
+
+## export partial dependency values
+eq.sp.pts <- 100
+
+setwd("~/Documents/Papers/Biogeography/Aus Isl traits/out")
+mam.tturn.SRturn.brt_data <- plot.gbm(mam.tturn.SRturn.brt, i.var=1, continuous.resolution = eq.sp.pts, return.grid=T)
+write.csv(mam.tturn.SRturn.brt_data, file = "mamtturnSRturnbrt_data.csv")
+
+
+
+
+## merge with mam trait nestedness results
+setwd("~/Documents/Papers/Biogeography/Aus Isl traits/out")
+mam_tnest_dist <- read.csv("mam_nestedness_dist.csv", header=T)
+head(mam_tnest_dist)
+
+# merge
+mam.SRoverlap.tnest.dist <- merge(mam.SRoverlap.dist, mam_tnest_dist,
+                                  by=c("FID","TargetFID"), all.x=T)
+dim(mam.SRoverlap.tnest.dist)
+head(mam.SRoverlap.tnest.dist)
+
+# remove NAs
+mam.SRoverlap.tnest.dist.noNA <- na.omit(mam.SRoverlap.tnest.dist)
+dim(mam.SRoverlap.tnest.dist.noNA)
+head(mam.SRoverlap.tnest.dist.noNA)
+
+range(mam.SRoverlap.tnest.dist.noNA$nestedness, na.rm = T)
+range(mam.SRoverlap.tnest.dist.noNA$BJne, na.rm = T)
+
+# remove nestedness values = 0 or 1
+mam.SRoverlap.tnest.dist.noNA01 <- mam.SRoverlap.tnest.dist.noNA[mam.SRoverlap.tnest.dist.noNA$nestedness > 0 &
+                                                                   mam.SRoverlap.tnest.dist.noNA$nestedness < 1, ]  
+
+# scale nestedness
+mam.SRoverlap.tnest.dist.noNA01$lnestedness.sc <- scale(logit(mam.SRoverlap.tnest.dist.noNA01$nestedness), center=T, scale=T)
+head(mam.SRoverlap.tnest.dist.noNA01)
+
+mam.SRnest.tnest.plot <- ggplot(mam.SRoverlap.tnest.dist.noNA01, aes(x=lnestedness.sc, y=lBJne.sc)) +
+  geom_point() +
+  geom_smooth(method="lm", se=T, color="blue") +
+  geom_smooth(method="lm", formula = y ~ poly(x, 2), se=T, color = "red") +
+  xlab("scaled logit species nestedness") +
+  ylab("scaled logit trait nestedness") +
+  theme_minimal()
+mam.SRnest.tnest.plot
+
+fit.mam.SRnest.tnest <- lm(lBJne.sc ~ lnestedness.sc, data=mam.SRoverlap.tnest.dist.noNA01)
+summary(fit.mam.SRnest.tnest)
+
+## boosted regression tree analysis
+head(mam.SRoverlap.tnest.dist.noNA01)
+which(colnames(mam.SRoverlap.tnest.dist.noNA01)=="lnestedness.sc")
+which(colnames(mam.SRoverlap.tnest.dist.noNA01)=="lBJne.sc")
+
+mam.tnest.SRnest.brt <- gbm.step(mam.SRoverlap.tnest.dist.noNA01, gbm.x = attr(mam.SRoverlap.tnest.dist.noNA01, "names")[c(19)],
+                                 gbm.y = attr(mam.SRoverlap.tnest.dist.noNA01, "names")[14], family="gaussian", max.trees=100000,
+                                 tolerance = 0.0002, learning.rate = 0.0005, bag.fraction=0.75,
+                                 tree.complexity = 2, silent=F, tolerance.method = "auto")
+summary(mam.tnest.SRnest.brt)
+
+mam.tnest.SRnest.brt.CV.cor <- 100 * mam.tnest.SRnest.brt$cv.statistics$correlation.mean
+mam.tnest.SRnest.brt.CV.cor.se <- 100 * mam.tnest.SRnest.brt$cv.statistics$correlation.se
+print(c(mam.tnest.SRnest.brt.CV.cor, mam.tnest.SRnest.brt.CV.cor.se))
+
+## plot partial dependence plots
+gbm.plot(mam.tnest.SRnest.brt, variable.no=1, smooth=T, rug=T, common.scale=T, write.title=F, show.contrib=T, 
+         y.label="scaled logit trait nestedness", x.label="scaled logit species nestedness", plot.layout=c(1,1))
+
+## export partial dependency values
+eq.sp.pts <- 100
+
+setwd("~/Documents/Papers/Biogeography/Aus Isl traits/out")
+mam.tnest.SRnest.brt_data <- plot.gbm(mam.tnest.SRnest.brt, i.var=1, continuous.resolution = eq.sp.pts, return.grid=T)
+write.csv(mam.tnest.SRnest.brt_data, file = "mamtnestSRnestbrt_data.csv")
+
+# export
+setwd("~/Documents/Papers/Biogeography/Aus Isl traits/out")
+write.csv(mam.SRoverlap.tturn.dist.noNA01, "mam_SRturn_tturn_dist.csv", row.names=F)
+write.csv(mam.SRoverlap.tnest.dist.noNA01, "mam_SRturn_tnest_dist.csv", row.names=F)
+
+head(mam.SRoverlap.tturn.dist.noNA01)
+mam.SRoverlap.tturn.dist.noNA01$distkm.sc <- scale(mam.SRoverlap.tturn.dist.noNA01$distkm.x, center=T, scale=T)
+mam.SRturn.dist.sc.fit <- lm(lturnover.sc ~ distkm.sc, data=mam.SRoverlap.tturn.dist.noNA01)
+summary(mam.SRturn.dist.sc.fit)
+
+head(mam.SRoverlap.tnest.dist.noNA01)
+mam.SRoverlap.tnest.dist.noNA01$distkm.sc <- scale(mam.SRoverlap.tnest.dist.noNA01$distkm.x, center=T, scale=T)
+mam.SRnest.dist.sc.fit <- lm(lnestedness.sc ~ distkm.sc, data=mam.SRoverlap.tnest.dist.noNA01)
+summary(mam.SRnest.dist.sc.fit)
+
+
+## birds
+head(av_pres_mat_df_noZero)
+av_pres_mat_adj <- av_pres_mat_df_noZero[,-1]
+
+## adjust values to presence (1) or absence (0)
+av_pres_mat_adj[av_pres_mat_adj > 0] <- 1
+rownames(av_pres_mat_adj) <- av_pres_mat_df_noZero$FID
+head(av_pres_mat_adj)
+
+# computes 3 multiple-site dissimilarities accounting for spatial turnover and nestedness components
+## of beta diversity, and the sum of both values
+FID1.ex <- 1
+FID2.ex <- 4
+av_beta_multi <- beta.multi(av_pres_mat_adj[c(FID1.ex,FID2.ex),], index.family="jaccard")
+av_beta_multi
+
+head(av.Jacc.df)
+row.ex <- which(av.Jacc.df$FID == as.numeric(rownames(av_pres_mat_adj[c(FID1.ex,FID2.ex),])[1]))
+col.ex <- which(as.numeric(colnames(av.Jacc.df[,-1])) == as.numeric(rownames(av_pres_mat_adj[c(FID1.ex,FID2.ex),])[2]))
+av.Jacc.df[row.ex, col.ex+1]
+
+# cycle through all pairs of islands
+SRoverlap_stats_list_av <- list()
+for(i in 1:(nrow(av_pres_mat_adj)-1)) {
+  for(j in (i+1):nrow(av_pres_mat_adj)) {
+    av_beta_multi <- beta.multi(av_pres_mat_adj[c(i,j),], index.family="jaccard")
+    comparison <- paste(rownames(av_pres_mat_adj[c(i,j),])[1], "vs", rownames(av_pres_mat_adj[c(i,j),])[2], sep="_")
+    SRoverlap_stats_list_av[[comparison]] <- list(comparison=comparison, jaccard=av_beta_multi$beta.JAC,
+                                                 turnover=av_beta_multi$beta.JTU,
+                                                 nestedness=av_beta_multi$beta.JNE)
+    # print % progress
+       print(paste("% complete", comparison, "(", 
+                  round(100 * (i-1)/nrow(av_pres_mat_adj) + 100 * (j-1)/
+                          (nrow(av_pres_mat_adj)*(nrow(av_pres_mat_adj)-1)/2), 2), "% )", sep=" "))
+  } # end j
+} # end i
+length(SRoverlap_stats_list_av)
+str(SRoverlap_stats_list_av)
+
+# decompose SRoverlap_stats_list_av to a dataframe where each list element becomes a row-column pair
+names(SRoverlap_stats_list_av)
+FIDsplit_comparison_av <- strsplit(names(SRoverlap_stats_list_av), "_vs_")
+avSRoverlap_stats_df <- data.frame(TargetFID=sapply(FIDsplit_comparison_av, `[`, 1 ),
+                                 FID=sapply(FIDsplit_comparison_av, `[`, 2),
+                                 jaccard=sapply(SRoverlap_stats_list_av, function(x) x$jaccard),
+                                 turnover=sapply(SRoverlap_stats_list_av, function(x) x$turnover),
+                                 nestedness=sapply(SRoverlap_stats_list_av, function(x) x$nestedness))
+head(avSRoverlap_stats_df)
+
+# reset row names
+rownames(avSRoverlap_stats_df) <- NULL
+
+## remove FIDs that are the same
+avSRoverlap_stats_df_nosame <- avSRoverlap_stats_df[avSRoverlap_stats_df$FID != avSRoverlap_stats_df$TargetFID, ]
+dim(avSRoverlap_stats_df_nosame)
+dim(avSRoverlap_stats_df)
+head(avSRoverlap_stats_df_nosame)
+
+# change FIDs and TargetIDs to integer
+avSRoverlap_stats_df_nosame$FID <- as.integer(avSRoverlap_stats_df_nosame$FID)
+avSRoverlap_stats_df_nosame$TargetFID <- as.integer(avSRoverlap_stats_df_nosame$TargetFID)
+str(avSRoverlap_stats_df_nosame)
+dim(avSRoverlap_stats_df_nosame)
+
+## remove identical pairs
+avSRoverlap_stats_df_noIdent <- avSRoverlap_stats_df_nosame[!duplicated(t(apply(avSRoverlap_stats_df_nosame, 1, sort))), ]
+dim(avSRoverlap_stats_df_noIdent)
+
+## merge with av.Jacc.melt to get distances
+str(av.Jacc.melt)
+av.SRoverlap.dist <- merge(avSRoverlap_stats_df_noIdent, av.Jacc.melt,
+                   by=c("FID","TargetFID"), all.x=T)
+dim(av.SRoverlap.dist)
+head(av.SRoverlap.dist)
+plot(av.SRoverlap.dist$jaccard, av.SRoverlap.dist$jacc) # sanity check
+plot(av.SRoverlap.dist$turnover, av.SRoverlap.dist$jaccard) # sanity check
+
+## merge with av trait turnover results
+setwd("~/Documents/Papers/Biogeography/Aus Isl traits/out")
+av_tturn_dist <- read.csv("av_turnover_dist.csv", header=T)
+head(av_tturn_dist)
+
+# merge
+av.SRoverlap.tturn.dist <- merge(av.SRoverlap.dist, av_tturn_dist,
+                                 by=c("FID","TargetFID"), all.x=T)
+dim(av.SRoverlap.tturn.dist)
+head(av.SRoverlap.tturn.dist)
+
+# remove NAs
+av.SRoverlap.tturn.dist.noNA <- na.omit(av.SRoverlap.tturn.dist)
+dim(av.SRoverlap.tturn.dist.noNA)
+head(av.SRoverlap.tturn.dist.noNA)
+
+## plot trait turnover by species turnover in ggplot2
+range(av.SRoverlap.tturn.dist.noNA$turnover)
+range(av.SRoverlap.tturn.dist.noNA$BJtu)
+
+# remove turnover values = 0 or 1
+av.SRoverlap.tturn.dist.noNA01 <- av.SRoverlap.tturn.dist.noNA[av.SRoverlap.tturn.dist.noNA$turnover > 0 &
+                                                                   av.SRoverlap.tturn.dist.noNA$turnover < 1, ]
+# remove BJtu values = 0 or 1
+av.SRoverlap.tturn.dist.noNA01 <- av.SRoverlap.tturn.dist.noNA01[av.SRoverlap.tturn.dist.noNA01$BJtu > 0 &
+                                                                   av.SRoverlap.tturn.dist.noNA01$BJtu < 1, ]
+
+# scale turnover
+av.SRoverlap.tturn.dist.noNA01$lturnover.sc <- scale(logit(av.SRoverlap.tturn.dist.noNA01$turnover), center=T, scale=T)
+head(av.SRoverlap.tturn.dist.noNA01)
+
+av.SRturn.tturn.plot <- ggplot(av.SRoverlap.tturn.dist.noNA01, aes(x=lturnover.sc, y=lBJtu.sc)) +
+  geom_point() +
+  geom_smooth(method="lm", se=T, color="blue") +
+  geom_smooth(method="lm", formula = y ~ poly(x, 2), se=T, color = "red") +
+  xlab("scaled logit species turnover") +
+  ylab("scaled logit trait turnover") +
+  theme_minimal()
+av.SRturn.tturn.plot
+
+fit.av.SRturn.tturn <- lm(lBJtu.sc ~ lturnover.sc, data=av.SRoverlap.tturn.dist.noNA01)
+summary(fit.av.SRturn.tturn)
+
+fit.av.SRturn.tturn2 <- lm(lBJtu.sc ~ poly(lturnover.sc,2), data=av.SRoverlap.tturn.dist.noNA01)
+summary(fit.av.SRturn.tturn2)
+
+fit.av.SRturn.tturn.AICc <- AICc(fit.av.SRturn.tturn, fit.av.SRturn.tturn2)
+fit.av.SRturn.tturn.dAICc <- delta.AIC(fit.av.SRturn.tturn.AICc)
+fit.av.SRturn.tturn.wAICc <- weight.AIC(fit.av.SRturn.tturn.dAICc)
+fit.av.SRturn.tturn.ER <- fit.av.SRturn.tturn.wAICc[2]/fit.av.SRturn.tturn.wAICc[1]
+fit.av.SRturn.tturn.ER
+
+## boosted regression tree analysis
+head(av.SRoverlap.tturn.dist.noNA01)
+which(colnames(av.SRoverlap.tturn.dist.noNA01)=="lturnover.sc")
+which(colnames(av.SRoverlap.tturn.dist.noNA01)=="lBJtu.sc")
+
+av.tturn.SRturn.brt <- gbm.step(av.SRoverlap.tturn.dist.noNA01, gbm.x = attr(av.SRoverlap.tturn.dist.noNA01, "names")[c(16)],
+                                 gbm.y = attr(av.SRoverlap.tturn.dist.noNA01, "names")[14], family="gaussian", max.trees=100000,
+                                 tolerance = 0.02, learning.rate = 0.01, bag.fraction=0.75,
+                                 tree.complexity = 2, silent=F, tolerance.method = "auto")
+summary(av.tturn.SRturn.brt)
+
+av.tturn.SRturn.brt.CV.cor <- 100 * av.tturn.SRturn.brt$cv.statistics$correlation.mean
+av.tturn.SRturn.brt.CV.cor.se <- 100 * av.tturn.SRturn.brt$cv.statistics$correlation.se
+print(c(av.tturn.SRturn.brt.CV.cor, av.tturn.SRturn.brt.CV.cor.se))
+
+## plot partial dependence plots
+gbm.plot(av.tturn.SRturn.brt, variable.no=1, smooth=T, rug=T, common.scale=T, write.title=F, show.contrib=T, 
+         y.label="scaled logit trait turnover", x.label="scaled logit species turnover", plot.layout=c(1,1))
+
+## export partial dependency values
+eq.sp.pts <- 100
+
+setwd("~/Documents/Papers/Biogeography/Aus Isl traits/out")
+av.tturn.SRturn.brt_data <- plot.gbm(av.tturn.SRturn.brt, i.var=1, continuous.resolution = eq.sp.pts, return.grid=T)
+write.csv(av.tturn.SRturn.brt_data, file = "avtturnSRturnbrt_data.csv")
+
+
+## merge with av trait nestedness results
+setwd("~/Documents/Papers/Biogeography/Aus Isl traits/out")
+av_tnest_dist <- read.csv("av_nestedness_dist.csv", header=T)
+head(av_tnest_dist)
+
+# merge
+av.SRoverlap.tnest.dist <- merge(av.SRoverlap.dist, av_tnest_dist,
+                                  by=c("FID","TargetFID"), all.x=T)
+dim(av.SRoverlap.tnest.dist)
+head(av.SRoverlap.tnest.dist)
+
+# remove NAs
+av.SRoverlap.tnest.dist.noNA <- na.omit(av.SRoverlap.tnest.dist)
+dim(av.SRoverlap.tnest.dist.noNA)
+head(av.SRoverlap.tnest.dist.noNA)
+range(av.SRoverlap.tnest.dist.noNA$nestedness, na.rm = T)
+range(av.SRoverlap.tnest.dist.noNA$BJne, na.rm = T)
+
+# remove nestedness values = 0 or 1
+av.SRoverlap.tnest.dist.noNA01 <- av.SRoverlap.tnest.dist.noNA[av.SRoverlap.tnest.dist.noNA$nestedness > 0 &
+                                                                   av.SRoverlap.tnest.dist.noNA$nestedness < 1, ]
+
+# scale nestedness
+av.SRoverlap.tnest.dist.noNA01$lnestedness.sc <- scale(logit(av.SRoverlap.tnest.dist.noNA01$nestedness), center=T, scale=T)
+head(av.SRoverlap.tnest.dist.noNA01)
+
+av.SRnest.tnest.plot <- ggplot(av.SRoverlap.tnest.dist.noNA01, aes(x=lnestedness.sc, y=lBJne.sc)) +
+  geom_point() +
+  geom_smooth(method="lm", se=T, color="blue") +
+  geom_smooth(method="lm", formula = y ~ poly(x, 2), se=T, color = "red") +
+  xlab("scaled logit species nestedness") +
+  ylab("scaled logit trait nestedness") +
+  theme_minimal()
+av.SRnest.tnest.plot
+
+fit.av.SRnest.tnest <- lm(lBJne.sc ~ lnestedness.sc, data=av.SRoverlap.tnest.dist.noNA01)
+summary(fit.av.SRturn.tnest)
+
+## boosted regression tree analysis
+head(av.SRoverlap.tnest.dist.noNA01)
+which(colnames(av.SRoverlap.tnest.dist.noNA01)=="lnestedness.sc")
+which(colnames(av.SRoverlap.tnest.dist.noNA01)=="lBJne.sc")
+
+av.tnest.SRnest.brt <- gbm.step(av.SRoverlap.tnest.dist.noNA01, gbm.x = attr(av.SRoverlap.tnest.dist.noNA01, "names")[c(19)],
+                                 gbm.y = attr(av.SRoverlap.tnest.dist.noNA01, "names")[14], family="gaussian", max.trees=100000,
+                                 tolerance = 0.02, learning.rate = 0.01, bag.fraction=0.75,
+                                 tree.complexity = 2, silent=F, tolerance.method = "auto")
+summary(av.tnest.SRnest.brt)
+
+av.tnest.SRnest.brt.CV.cor <- 100 * av.tnest.SRnest.brt$cv.statistics$correlation.mean
+av.tnest.SRnest.brt.CV.cor.se <- 100 * av.tnest.SRnest.brt$cv.statistics$correlation.se
+print(c(av.tnest.SRnest.brt.CV.cor, av.tnest.SRnest.brt.CV.cor.se))
+
+## plot partial dependence plots
+gbm.plot(av.tnest.SRnest.brt, variable.no=1, smooth=T, rug=T, common.scale=T, write.title=F, show.contrib=T, 
+         y.label="scaled logit trait nestedness", x.label="scaled logit species nestedness", plot.layout=c(1,1))
+
+## export partial dependency values
+eq.sp.pts <- 100
+
+setwd("~/Documents/Papers/Biogeography/Aus Isl traits/out")
+av.tnest.SRnest.brt_data <- plot.gbm(av.tnest.SRnest.brt, i.var=1, continuous.resolution = eq.sp.pts, return.grid=T)
+write.csv(av.tnest.SRnest.brt_data, file = "avtnestSRnestbrt_data.csv")
+
+
+# export
+setwd("~/Documents/Papers/Biogeography/Aus Isl traits/out")
+write.csv(av.SRoverlap.tturn.dist.noNA01, "av_SRturn_tturn_dist.csv", row.names=F)
+write.csv(av.SRoverlap.tnest.dist.noNA01, "av_SRturn_tnest_dist.csv", row.names=F)
+
+head(av.SRoverlap.tturn.dist.noNA01)
+av.SRoverlap.tturn.dist.noNA01$distkm.sc <- scale(av.SRoverlap.tturn.dist.noNA01$distkm.x, center=T, scale=T)
+av.SRturn.dist.sc.fit <- lm(lturnover.sc ~ distkm.sc, data=av.SRoverlap.tturn.dist.noNA01)
+summary(av.SRturn.dist.sc.fit)
+
+head(av.SRoverlap.tnest.dist.noNA01)
+av.SRoverlap.tnest.dist.noNA01$distkm.sc <- scale(av.SRoverlap.tnest.dist.noNA01$distkm.x, center=T, scale=T)
+av.SRnest.dist.sc.fit <- lm(lnestedness.sc ~ distkm.sc, data=av.SRoverlap.tnest.dist.noNA01)
+summary(av.SRnest.dist.sc.fit)
+
+
+## reptiles
+head(rept_pres_mat_df_noZero)
+rept_pres_mat_adj <- rept_pres_mat_df_noZero[,-1]
+
+## adjust values to presence (1) or absence (0)
+rept_pres_mat_adj[rept_pres_mat_adj > 0] <- 1
+rownames(rept_pres_mat_adj) <- rept_pres_mat_df_noZero$FID
+head(rept_pres_mat_adj)
+
+# computes 3 multiple-site dissimilarities accounting for spatial turnover and nestedness components
+## of beta diversity, and the sum of both values
+FID1.ex <- 1
+FID2.ex <- 573
+rept_beta_multi <- beta.multi(rept_pres_mat_adj[c(FID1.ex,FID2.ex),], index.family="jaccard")
+rept_beta_multi
+
+head(rept.Jacc.df)
+row.ex <- which(rept.Jacc.df$FID == as.numeric(rownames(rept_pres_mat_adj[c(FID1.ex,FID2.ex),])[1]))
+col.ex <- which(as.numeric(colnames(rept.Jacc.df[,-1])) == as.numeric(rownames(rept_pres_mat_adj[c(FID1.ex,FID2.ex),])[2]))
+rept.Jacc.df[row.ex, col.ex+1]
+
+# cycle through all pairs of islands
+SRoverlap_stats_list_rept <- list()
+for(i in 1:(nrow(rept_pres_mat_adj)-1)) {
+  for(j in (i+1):nrow(rept_pres_mat_adj)) {
+    rept_beta_multi <- beta.multi(rept_pres_mat_adj[c(i,j),], index.family="jaccard")
+    comparison <- paste(rownames(rept_pres_mat_adj[c(i,j),])[1], "vs", rownames(rept_pres_mat_adj[c(i,j),])[2], sep="_")
+    SRoverlap_stats_list_rept[[comparison]] <- list(comparison=comparison, jaccard=rept_beta_multi$beta.JAC,
+                                                  turnover=rept_beta_multi$beta.JTU,
+                                                  nestedness=rept_beta_multi$beta.JNE)
+    # print % progress
+    print(paste("% complete", comparison, "(", 
+                round(100 * (i-1)/nrow(rept_pres_mat_adj) + 100 * (j-1)/
+                        (nrow(rept_pres_mat_adj)*(nrow(rept_pres_mat_adj)-1)/2), 2), "% )", sep=" "))
+  } # end j
+} # end i
+length(SRoverlap_stats_list_rept)
+str(SRoverlap_stats_list_rept)
+
+# decompose SRoverlap_stats_list_av to a dataframe where each list element becomes a row-column pair
+names(SRoverlap_stats_list_rept)
+FIDsplit_comparison_rept <- strsplit(names(SRoverlap_stats_list_rept), "_vs_")
+reptSRoverlap_stats_df <- data.frame(TargetFID=sapply(FIDsplit_comparison_rept, `[`, 1 ),
+                                   FID=sapply(FIDsplit_comparison_rept, `[`, 2),
+                                   jaccard=sapply(SRoverlap_stats_list_rept, function(x) x$jaccard),
+                                   turnover=sapply(SRoverlap_stats_list_rept, function(x) x$turnover),
+                                   nestedness=sapply(SRoverlap_stats_list_rept, function(x) x$nestedness))
+head(reptSRoverlap_stats_df)
+
+# reset row names
+rownames(reptSRoverlap_stats_df) <- NULL
+
+## remove FIDs that are the same
+reptSRoverlap_stats_df_nosame <- reptSRoverlap_stats_df[reptSRoverlap_stats_df$FID != reptSRoverlap_stats_df$TargetFID, ]
+dim(reptSRoverlap_stats_df_nosame)
+dim(reptSRoverlap_stats_df)
+head(reptSRoverlap_stats_df_nosame)
+
+# change FIDs and TargetIDs to integer
+reptSRoverlap_stats_df_nosame$FID <- as.integer(reptSRoverlap_stats_df_nosame$FID)
+reptSRoverlap_stats_df_nosame$TargetFID <- as.integer(reptSRoverlap_stats_df_nosame$TargetFID)
+str(reptSRoverlap_stats_df_nosame)
+dim(reptSRoverlap_stats_df_nosame)
+
+## remove identical pairs
+reptSRoverlap_stats_df_noIdent <- reptSRoverlap_stats_df_nosame[!duplicated(t(apply(reptSRoverlap_stats_df_nosame, 1, sort))), ]
+dim(reptSRoverlap_stats_df_noIdent)
+
+## merge with rept.Jacc.melt to get distances
+str(rept.Jacc.melt)
+rept.SRoverlap.dist <- merge(reptSRoverlap_stats_df_noIdent, rept.Jacc.melt,
+                           by=c("FID","TargetFID"), all.x=T)
+dim(rept.SRoverlap.dist)
+head(rept.SRoverlap.dist)
+plot(rept.SRoverlap.dist$jaccard, rept.SRoverlap.dist$jacc) # sanity check
+plot(rept.SRoverlap.dist$turnover, rept.SRoverlap.dist$jaccard) # sanity check
+
+## remove turnover and nestedness values = 0 or 1
+rept.SRoverlap.dist.no01 <- rept.SRoverlap.dist[rept.SRoverlap.dist$turnover > 0 & rept.SRoverlap.dist$turnover < 1, ] 
+rept.SRoverlap.dist.no01 <- rept.SRoverlap.dist.no01[rept.SRoverlap.dist.no01$nestedness > 0 & rept.SRoverlap.dist.no01$nestedness < 1, ]
+dim(rept.SRoverlap.dist.no01)
+
+## scaled logit turnover and nestedness
+rept.SRoverlap.dist.no01$lturnover.sc <- scale(logit(rept.SRoverlap.dist.no01$turnover), center=T, scale=T)
+rept.SRoverlap.dist.no01$lnestedness.sc <- scale(logit(rept.SRoverlap.dist.no01$nestedness), center=T, scale=T)
+head(rept.SRoverlap.dist.no01)
+
+# export
+setwd("~/Documents/Papers/Biogeography/Aus Isl traits/out")
+write.csv(rept.SRoverlap.dist.no01, "rept_SRturn_dist.csv", row.names=F)
+
+rept.SRoverlap.dist.no01$distkm.sc <- scale(rept.SRoverlap.dist.no01$distkm, center=T, scale=T)
+rept.SRturn.dist.sc.fit <- lm(lturnover.sc ~ distkm.sc, data=rept.SRoverlap.dist.no01)
+summary(rept.SRturn.dist.sc.fit)
+
+rept.SRnest.dist.sc.fit <- lm(lnestedness.sc ~ distkm.sc, data=rept.SRoverlap.dist.no01)
+summary(rept.SRnest.dist.sc.fit)
+
+## amphibians
+head(amph_pres_mat_df_noZero)
+amph_pres_mat_adj <- amph_pres_mat_df_noZero[,-1]
+
+## adjust values to presence (1) or absence (0)
+amph_pres_mat_adj[amph_pres_mat_adj > 0] <- 1
+rownames(amph_pres_mat_adj) <- amph_pres_mat_df_noZero$FID
+head(amph_pres_mat_adj)
+
+# computes 3 multiple-site dissimilarities accounting for spatial turnover and nestedness components
+## of beta diversity, and the sum of both values
+FID1.ex <- 1
+FID2.ex <- 4
+amph_beta_multi <- beta.multi(amph_pres_mat_adj[c(FID1.ex,FID2.ex),], index.family="jaccard")
+amph_beta_multi
+
+head(amph.Jacc.df)
+row.ex <- which(amph.Jacc.df$FID == as.numeric(rownames(amph_pres_mat_adj[c(FID1.ex,FID2.ex),])[1]))
+col.ex <- which(as.numeric(colnames(amph.Jacc.df[,-1])) == as.numeric(rownames(amph_pres_mat_adj[c(FID1.ex,FID2.ex),])[2]))
+amph.Jacc.df[row.ex, col.ex+1]
+
+# cycle through all pairs of islands
+SRoverlap_stats_list_amph <- list()
+for(i in 1:(nrow(amph_pres_mat_adj)-1)) {
+  for(j in (i+1):nrow(amph_pres_mat_adj)) {
+    amph_beta_multi <- beta.multi(amph_pres_mat_adj[c(i,j),], index.family="jaccard")
+    comparison <- paste(rownames(amph_pres_mat_adj[c(i,j),])[1], "vs", rownames(amph_pres_mat_adj[c(i,j),])[2], sep="_")
+    SRoverlap_stats_list_amph[[comparison]] <- list(comparison=comparison, jaccard=amph_beta_multi$beta.JAC,
+                                                    turnover=amph_beta_multi$beta.JTU,
+                                                    nestedness=amph_beta_multi$beta.JNE)
+    # print % progress
+    print(paste("% complete", comparison, "(", 
+                round(100 * (i-1)/nrow(amph_pres_mat_adj) + 100 * (j-1)/
+                        (nrow(amph_pres_mat_adj)*(nrow(amph_pres_mat_adj)-1)/2), 2), "% )", sep=" "))
+  } # end j
+} # end i
+length(SRoverlap_stats_list_amph)
+str(SRoverlap_stats_list_amph)
+
+# decompose SRoverlap_stats_list_av to a dataframe where each list element becomes a row-column pair
+names(SRoverlap_stats_list_amph)
+FIDsplit_comparison_amph <- strsplit(names(SRoverlap_stats_list_amph), "_vs_")
+amphSRoverlap_stats_df <- data.frame(TargetFID=sapply(FIDsplit_comparison_amph, `[`, 1 ),
+                                     FID=sapply(FIDsplit_comparison_amph, `[`, 2),
+                                     jaccard=sapply(SRoverlap_stats_list_amph, function(x) x$jaccard),
+                                     turnover=sapply(SRoverlap_stats_list_amph, function(x) x$turnover),
+                                     nestedness=sapply(SRoverlap_stats_list_amph, function(x) x$nestedness))
+head(amphSRoverlap_stats_df)
+
+# reset row names
+rownames(amphSRoverlap_stats_df) <- NULL
+
+## remove FIDs that are the same
+amphSRoverlap_stats_df_nosame <- amphSRoverlap_stats_df[amphSRoverlap_stats_df$FID != amphSRoverlap_stats_df$TargetFID, ]
+dim(amphSRoverlap_stats_df_nosame)
+dim(amphSRoverlap_stats_df)
+head(amphSRoverlap_stats_df_nosame)
+
+# change FIDs and TargetIDs to integer
+amphSRoverlap_stats_df_nosame$FID <- as.integer(amphSRoverlap_stats_df_nosame$FID)
+amphSRoverlap_stats_df_nosame$TargetFID <- as.integer(amphSRoverlap_stats_df_nosame$TargetFID)
+str(amphSRoverlap_stats_df_nosame)
+dim(amphSRoverlap_stats_df_nosame)
+
+## remove identical pairs
+amphSRoverlap_stats_df_noIdent <- amphSRoverlap_stats_df_nosame[!duplicated(t(apply(amphSRoverlap_stats_df_nosame, 1, sort))), ]
+dim(amphSRoverlap_stats_df_noIdent)
+
+## merge with amph.Jacc.melt to get distances
+str(amph.Jacc.melt)
+amph.SRoverlap.dist <- merge(amphSRoverlap_stats_df_noIdent, amph.Jacc.melt,
+                             by=c("FID","TargetFID"), all.x=T)
+dim(amph.SRoverlap.dist)
+head(amph.SRoverlap.dist)
+plot(amph.SRoverlap.dist$jaccard, amph.SRoverlap.dist$jacc) # sanity check
+plot(amph.SRoverlap.dist$turnover, amph.SRoverlap.dist$jaccard) # sanity check
+
+## remove tunrover and nestedness values = 0 or 1
+amph.SRoverlap.dist.no01 <- amph.SRoverlap.dist[amph.SRoverlap.dist$turnover > 0 & amph.SRoverlap.dist$turnover < 1, ] 
+amph.SRoverlap.dist.no01 <- amph.SRoverlap.dist.no01[amph.SRoverlap.dist.no01$nestedness > 0 & amph.SRoverlap.dist.no01$nestedness < 1, ]
+dim(amph.SRoverlap.dist.no01)
+
+## scaled logit turnover and nestedness
+amph.SRoverlap.dist.no01$lturnover.sc <- scale(logit(amph.SRoverlap.dist.no01$turnover), center=T, scale=T)
+amph.SRoverlap.dist.no01$lnestedness.sc <- scale(logit(amph.SRoverlap.dist.no01$nestedness), center=T, scale=T)
+head(amph.SRoverlap.dist.no01)
+
+# export
+setwd("~/Documents/Papers/Biogeography/Aus Isl traits/out")
+write.csv(amph.SRoverlap.dist.no01, "amph_SRturn_dist.csv", row.names=F)
+
+amph.SRoverlap.dist.no01$distkm.sc <- scale(amph.SRoverlap.dist.no01$distkm, center=T, scale=T)
+amph.SRturn.dist.sc.fit <- lm(lturnover.sc ~ distkm.sc, data=amph.SRoverlap.dist.no01)
+summary(amph.SRturn.dist.sc.fit)
+
+amph.SRnest.dist.sc.fit <- lm(lnestedness.sc ~ distkm.sc, data=amph.SRoverlap.dist.no01)
+summary(amph.SRnest.dist.sc.fit)
+
+
+
+
+## other relationships
+# birds
+# scaled logit trait turnover (lBJtu.sc) vs. scaled logit species dissimilarity (ljacc.sc)
+head(av.SRoverlap.tturn.dist.noNA01)
+fit.av.tturn.SRdiss <- lm(lBJtu.sc ~ ljacc.sc, data=av.SRoverlap.tturn.dist.noNA01)
+summary(fit.av.tturn.SRdiss)
+
+fit.av.tturn.SRdiss2 <- lm(lBJtu.sc ~ poly(ljacc.sc,2), data=av.SRoverlap.tturn.dist.noNA01)
+summary(fit.av.tturn.SRdiss2)
+
+fit.av.tturn.SRdiss.AICc <- AICc(fit.av.tturn.SRdiss, fit.av.tturn.SRdiss2)
+fit.av.tturn.SRdiss.dAICc <- delta.AIC(fit.av.tturn.SRdiss.AICc)
+fit.av.tturn.SRdiss.wAICc <- weight.AIC(fit.av.tturn.SRdiss.dAICc)
+fit.av.tturn.SRdiss.ER <- fit.av.tturn.SRdiss.wAICc[2]/fit.av.tturn.SRdiss.wAICc[1]
+fit.av.tturn.SRdiss.ER
+
+# scaled logit trait nestedness (lBJne.sc) vs. scaled logit species dissimilarity (ljacc.sc)
+head(av.SRoverlap.tnest.dist.noNA01)
+fit.av.tnest.SRdiss <- lm(lBJne.sc ~ ljacc.sc, data=av.SRoverlap.tnest.dist.noNA01)
+summary(fit.av.tnest.SRdiss)
+
+fit.av.tnest.SRdiss2 <- lm(lBJne.sc ~ poly(ljacc.sc,2), data=av.SRoverlap.tnest.dist.noNA01)
+summary(fit.av.tnest.SRdiss2)
+
+fit.av.tnest.SRdiss.AICc <- AICc(fit.av.tnest.SRdiss, fit.av.tnest.SRdiss2)
+fit.av.tnest.SRdiss.dAICc <- delta.AIC(fit.av.tnest.SRdiss.AICc)
+fit.av.tnest.SRdiss.wAICc <- weight.AIC(fit.av.tnest.SRdiss.dAICc)
+fit.av.tnest.SRdiss.ER <- fit.av.tnest.SRdiss.wAICc[2]/fit.av.tnest.SRdiss.wAICc[1]
+fit.av.tnest.SRdiss.ER
+
+
+#################################################
+## FRic independent of species richness
+#################################################
+colnames(avTraitSRout)
+av_fric_lm <- lm(log10(fric + 1e-6) ~ log10(sp_richn), data = avTraitSRout)
+summary(av_fric_lm)
+linreg.ER(log10(avTraitSRout$sp_richn), log10(avTraitSRout$fric + 1e-6))
+
+avTraitSRout$FRic_resid <- residuals(av_fric_lm)
+
+av_fric_area_resid_lm <- lm(
+  FRic_resid ~ larea.x,
+  data = avTraitSRout)
+summary(av_fric_area_resid_lm)
+
+linreg.ER(avTraitSRout$larea.x, avTraitSRout$FRic_resid)
+
+ggplot(avTraitSRout,
+       aes(sp_richn, fric)) +
+  geom_point(alpha = 0.4) +
+  geom_smooth(method = "lm") +
+  theme_classic()
+
+# export data
+AUS_aves_FRic_residuals <- data.frame(sp_richn = avTraitSRout$sp_richn,
+                                      fric = avTraitSRout$fric,
+                                      FRic_resid = avTraitSRout$FRic_resid)
+head(AUS_aves_FRic_residuals)
+write.csv(AUS_aves_FRic_residuals, "AUS_aves_FRic_residuals.csv", row.names = FALSE)
+
+
+av_fric_full_lm <- lm(
+  log10(fric + 1e-6) ~
+    log10(sp_richn) +
+    larea.x +
+    ldistance,
+  data = avTraitSRout)
+
+summary(av_fric_full_lm)
+
+anova(av_fric_full_lm)
+
+#################################################
+## functional redundancy
+#################################################
+
+avTraitSRout$FRic_per_species <-
+  avTraitSRout$fric /
+  avTraitSRout$sp_richn
+
+av_redundancy_lm <- lm(
+  FRic_per_species ~ log10(sp_richn),
+  data = avTraitSRout)
+
+summary(av_redundancy_lm)
+
+summary(av_fric_lm)
+summary(av_fric_area_resid_lm)
+summary(av_redundancy_lm)
+
+
+# mammals
+# scaled logit trait turnover (lBJtu.sc) vs. scaled logit species dissimilarity (ljacc.sc)
+head(mam.SRoverlap.tturn.dist.noNA01)
+fit.mam.tturn.SRdiss <- lm(lBJtu.sc ~ ljacc.sc, data=mam.SRoverlap.tturn.dist.noNA01)
+summary(fit.mam.tturn.SRdiss)
+
+fit.mam.tturn.SRdiss2 <- lm(lBJtu.sc ~ poly(ljacc.sc,2), data=mam.SRoverlap.tturn.dist.noNA01)
+summary(fit.mam.tturn.SRdiss2)
+plot(mam.SRoverlap.tturn.dist.noNA01$ljacc.sc, mam.SRoverlap.tturn.dist.noNA01$lBJtu.sc, pch=19, cex=0.4, col="lightblue")
+x.vec <- seq(min(mam.SRoverlap.tturn.dist.noNA01$ljacc.sc), max(mam.SRoverlap.tturn.dist.noNA01$ljacc.sc), length.out=100)
+y.vec <- predict(fit.mam.tturn.SRdiss2, newdata=data.frame(ljacc.sc=x.vec))
+lines(x.vec, y.vec, col="red", lwd=3, lty=2)
+abline(fit.mam.tturn.SRdiss, col="blue", lwd=3, lty=2)
+
+fit.mam.tturn.SRdiss.AICc <- AICc(fit.mam.tturn.SRdiss, fit.mam.tturn.SRdiss2)
+fit.mam.tturn.SRdiss.dAICc <- delta.AIC(fit.mam.tturn.SRdiss.AICc)
+fit.mam.tturn.SRdiss.wAICc <- weight.AIC(fit.mam.tturn.SRdiss.dAICc)
+fit.mam.tturn.SRdiss.ER <- fit.mam.tturn.SRdiss.wAICc[2]/fit.mam.tturn.SRdiss.wAICc[1]
+fit.mam.tturn.SRdiss.ER
+
+# scaled logit trait nestedness (lBJne.sc) vs. scaled logit species dissimilarity (ljacc.sc)
+head(mam.SRoverlap.tnest.dist.noNA01)
+fit.mam.tnest.SRdiss <- lm(lBJne.sc ~ ljacc.sc, data=mam.SRoverlap.tnest.dist.noNA01)
+summary(fit.mam.tnest.SRdiss)
+
+fit.mam.tnest.SRdiss2 <- lm(lBJne.sc ~ poly(ljacc.sc,2), data=mam.SRoverlap.tnest.dist.noNA01)
+summary(fit.mam.tnest.SRdiss2)
+plot(mam.SRoverlap.tnest.dist.noNA01$ljacc.sc, mam.SRoverlap.tnest.dist.noNA01$lBJne.sc, pch=19, cex=0.4, col="lightblue")
+x.vec <- seq(min(mam.SRoverlap.tnest.dist.noNA01$ljacc.sc), max(mam.SRoverlap.tnest.dist.noNA01$ljacc.sc), length.out=100)
+y.vec <- predict(fit.mam.tnest.SRdiss2, newdata=data.frame(ljacc.sc=x.vec))
+lines(x.vec, y.vec, col="red", lwd=3, lty=2)
+abline(fit.mam.tnest.SRdiss, col="blue", lwd=3, lty=2)
+
+fit.mam.tnest.SRdiss.AICc <- AICc(fit.mam.tnest.SRdiss, fit.mam.tnest.SRdiss2)
+fit.mam.tnest.SRdiss.dAICc <- delta.AIC(fit.mam.tnest.SRdiss.AICc)
+fit.mam.tnest.SRdiss.wAICc <- weight.AIC(fit.mam.tnest.SRdiss.dAICc)
+fit.mam.tnest.SRdiss.ER <- fit.mam.tnest.SRdiss.wAICc[2]/fit.mam.tnest.SRdiss.wAICc[1]
+fit.mam.tnest.SRdiss.ER
+
+
+#################################################
+## FRic independent of species richness
+#################################################
+
+fric_lm <- lm(log10(fric + 1e-6) ~ log10(sp_richn),
+              data = ausisles.mamala.traitIndices)
+summary(fric_lm)
+linreg.ER(log10(ausisles.mamala.traitIndices$sp_richn), log10(ausisles.mamala.traitIndices$fric + 1e-6))
+
+ausisles.mamala.traitIndices$FRic_resid <-
+  residuals(fric_lm)
+
+fric_area_resid_lm <- lm(
+  FRic_resid ~ log10(area),
+  data = ausisles.mamala.traitIndices)
+summary(fric_area_resid_lm)
+linreg.ER(log10(ausisles.mamala.traitIndices$area), ausisles.mamala.traitIndices$FRic_resid)
+
+ggplot(ausisles.mamala.traitIndices,
+       aes(sp_richn, fric)) +
+  geom_point(alpha = 0.4) +
+  geom_smooth(method = "lm") +
+  theme_classic()
+
+mam_fric_full_lm <- lm(
+  log10(fric + 1e-6) ~
+    log10(sp_richn) +
+    log10(area) +
+    distance,
+  data = ausisles.mamala.traitIndices)
+
+summary(mam_fric_full_lm)
+anova(mam_fric_full_lm)
+
+# export data
+AUS_mammal_FRic_residuals <- data.frame(sp_richn = ausisles.mamala.traitIndices$sp_richn,
+                                        fric = ausisles.mamala.traitIndices$fric,
+                                        FRic_resid = ausisles.mamala.traitIndices$FRic_resid)
+head(AUS_mammal_FRic_residuals)
+write.csv(AUS_mammal_FRic_residuals, "AUS_mammal_FRic_residuals.csv", row.names = FALSE)
+
+
+# birds
+## trait turnover vs. absolute difference in island area
+head(av.turn.nest.AI5)
+range(av.turn.nest.AI5$lBJtu)
+range(av.turn.nest.AI5$labsarea_diff)
+
+# scale labsarea_diff & lBJtu
+av.turn.nest.AI5$labsarea_diff.sc <- scale(av.turn.nest.AI5$labsarea_diff, center=T, scale=T)
+av.turn.nest.AI5$lBJtu.sc <- scale(av.turn.nest.AI5$lBJtu, center=T, scale=T)
+
+# plot
+av.tturn.Adiff.plot <- ggplot(av.turn.nest.AI5, aes(x=labsarea_diff.sc, y=lBJtu.sc)) +
+  geom_point() +
+  geom_smooth(method="lm", se=T, color="blue") +
+  #geom_smooth(method="lm", formula = y ~ poly(x, 2), se=T, color = "red") +
+  xlab("scaled log10 absolute difference in island area") +
+  ylab("scaled logit trait turnover") +
+  theme_minimal()
+av.tturn.Adiff.plot
+
+fit.av.tturn.Adiff <- lm(lBJtu.sc ~ labsarea_diff.sc, data=av.turn.nest.AI5)
+summary(fit.av.tturn.Adiff)
+
+## trait nestedness vs. absolute difference in island area
+head(av.turn.nest.AI5)
+range(av.turn.nest.AI5$lBJne)
+
+# scale labsarea_diff & lBJtu
+av.turn.nest.AI5$lBJne.sc <- scale(av.turn.nest.AI5$lBJne, center=T, scale=T)
+
+# plot
+av.tnest.Adiff.plot <- ggplot(av.turn.nest.AI5, aes(x=labsarea_diff.sc, y=lBJne.sc)) +
+  geom_point() +
+  geom_smooth(method="lm", se=T, color="blue") +
+  #geom_smooth(method="lm", formula = y ~ poly(x, 2), se=T, color = "red") +
+  xlab("scaled log10 absolute difference in island area") +
+  ylab("scaled logit trait nestedness") +
+  theme_minimal()
+av.tnest.Adiff.plot
+
+fit.av.tnest.Adiff <- lm(lBJne.sc ~ labsarea_diff.sc, data=av.turn.nest.AI5)
+summary(fit.av.tnest.Adiff)
+
+
+# mammals
+## trait turnover vs. absolute difference in island area
+head(mam.turn.nest.AI3)
+range(mam.turn.nest.AI3$lBJtu)
+range(mam.turn.nest.AI3$labsarea_diff)
+
+# scale labsarea_diff & lBJtu
+mam.turn.nest.AI3$labsarea_diff.sc <- scale(mam.turn.nest.AI3$labsarea_diff, center=T, scale=T)
+mam.turn.nest.AI3$lBJtu.sc <- scale(mam.turn.nest.AI3$lBJtu, center=T, scale=T)
+
+# plot
+mam.tturn.Adiff.plot <- ggplot(mam.turn.nest.AI3, aes(x=labsarea_diff.sc, y=lBJtu.sc)) +
+  geom_point() +
+  geom_smooth(method="lm", se=T, color="blue") +
+  #geom_smooth(method="lm", formula = y ~ poly(x, 2), se=T, color = "red") +
+  xlab("scaled log10 absolute difference in island area") +
+  ylab("scaled logit trait turnover") +
+  theme_minimal()
+mam.tturn.Adiff.plot
+
+fit.mam.tturn.Adiff <- lm(lBJtu.sc ~ labsarea_diff.sc, data=mam.turn.nest.AI3)
+summary(fit.mam.tturn.Adiff)
+
+
+
+## trait nestedness vs. absolute difference in island area
+head(mam.turn.nest.AI3)
+range(mam.turn.nest.AI3$lBJne)
+
+# scale labsarea_diff & lBJtu
+mam.turn.nest.AI3$lBJne.sc <- scale(mam.turn.nest.AI3$lBJne, center=T, scale=T)
+
+# plot
+mam.tnest.Adiff.plot <- ggplot(mam.turn.nest.AI3, aes(x=labsarea_diff.sc, y=lBJne.sc)) +
+  geom_point() +
+  geom_smooth(method="lm", se=T, color="blue") +
+  #geom_smooth(method="lm", formula = y ~ poly(x, 2), se=T, color = "red") +
+  xlab("scaled log10 absolute difference in island area") +
+  ylab("scaled logit trait nestedness") +
+  theme_minimal()
+mam.tnest.Adiff.plot
+
+fit.mam.tnest.Adiff <- lm(lBJne.sc ~ labsarea_diff.sc, data=mam.turn.nest.AI3)
+summary(fit.mam.tnest.Adiff)
+
+
+## turnover/nestedness distance between islands
+# birds
+setwd("~/Documents/Papers/Biogeography/Aus Isl traits/out")
+av.turn.dist.imp <- read.csv("av_turnover_dist.csv", header=T)
+
+av.turn.dist.plot <- ggplot(av.turn.dist.imp, aes(x=distkm, y=logit(BJtu))) +
+  geom_point() +
+  geom_smooth(method="lm", se=T, color="blue") +
+  #geom_smooth(method="gam", se=T, color="red") +
+  #scale_x_log10() +
+  xlab("straight-line distance between islands (km)") +
+  ylab("logit trait Jaccard turnover") +
+  theme_minimal()
+av.turn.dist.plot
+
+head(av.turn.dist.imp)
+av.turn.dist.imp$distkm.sc <- scale(av.turn.dist.imp$distkm, center=T, scale=T)
+av.turn.dist.fit <- lm(lBJtu.sc ~ distkm.sc, data=av.turn.dist.imp)
+summary(av.turn.dist.fit)
+
+setwd("~/Documents/Papers/Biogeography/Aus Isl traits/out")
+av.nest.dist.imp <- read.csv("av_nestedness_dist.csv", header=T)
+
+av.nest.dist.plot <- ggplot(av.nest.dist.imp, aes(x=distkm, y=logit(BJne))) +
+  geom_point() +
+  geom_smooth(method="lm", se=T, color="blue") +
+  #geom_smooth(method="gam", se=T, color="red") +
+  #scale_x_log10() +
+  xlab("straight-line distance between islands (km)") +
+  ylab("logit trait Jaccard nestedness") +
+  theme_minimal()
+av.nest.dist.plot
+
+head(av.nest.dist.imp)
+av.nest.dist.imp$distkm.sc <- scale(av.nest.dist.imp$distkm, center=T, scale=T)
+av.nest.dist.fit <- lm(lBJne.sc ~ distkm.sc, data=av.nest.dist.imp)
+summary(av.nest.dist.fit)
+
+# mammals
+setwd("~/Documents/Papers/Biogeography/Aus Isl traits/out")
+mam.turn.dist.imp <- read.csv("mam_turnover_dist.csv", header=T)
+head(mam.turn.dist.imp)
+
+mam.turn.dist.plot <- ggplot(mam.turn.dist.imp, aes(x=distkm, y=logit(BJtu))) +
+  geom_point() +
+  geom_smooth(method="lm", se=T, color="blue") +
+  #geom_smooth(method="gam", se=T, color="red") +
+  #scale_x_log10() +
+  xlab("straight-line distance between islands (km)") +
+  ylab("logit trait Jaccard turnover") +
+  theme_minimal()
+mam.turn.dist.plot
+
+mam.turn.dist.imp$distkm.sc <- scale(mam.turn.dist.imp$distkm, center=T, scale=T)
+mam.turn.dist.fit <- lm(lBJtu.sc ~ distkm.sc, data=mam.turn.dist.imp)
+summary(mam.turn.dist.fit)
+
+setwd("~/Documents/Papers/Biogeography/Aus Isl traits/out")
+mam.nest.dist.imp <- read.csv("mam_nestedness_dist.csv", header=T)
+head(mam.nest.dist.imp)
+
+mam.nest.dist.plot <- ggplot(mam.nest.dist.imp, aes(x=distkm, y=logit(BJne))) +
+  geom_point() +
+  geom_smooth(method="lm", se=T, color="blue") +
+  #geom_smooth(method="gam", se=T, color="red") +
+  #scale_x_log10() +
+  xlab("straight-line distance between islands (km)") +
+  ylab("logit trait Jaccard nestedness") +
+  theme_minimal()
+mam.nest.dist.plot
+
+mam.nest.dist.imp$distkm.sc <- scale(mam.nest.dist.imp$distkm, center=T, scale=T)
+mam.nest.dist.fit <- lm(lBJne.sc ~ distkm.sc, data=mam.nest.dist.imp)
+summary(mam.nest.dist.fit)
+
+
+## merge LL with AusIslalaNoZero.NoDups.csv
+setwd("~/Documents/Papers/Biogeography/Aus Isl traits/out")
+ALAge1spp_island_data <- read.csv("AusIslalaNoZero.NoDups.csv", header=T)
+head(ALAge1spp_island_data)
+
+head(ausIslalaNoZero.NoDupsLL)
+FIDLL <- ausIslalaNoZero.NoDupsLL[,c("FID","lon","lat")]
+head(FIDLL)
+
+# merge
+ALAge1spp_island_data_LL <- merge(ALAge1spp_island_data, FIDLL, by="FID", all.x=T)
+dim(ALAge1spp_island_data_LL)
+head(ALAge1spp_island_data_LL)
+
+# export
+setwd("~/Documents/Papers/Biogeography/Aus Isl traits/out")
+write.csv(ALAge1spp_island_data_LL, "AusIslalaNoZero.NoDups.LL.csv", row.names=F)
+
+# birds
+head(ALAge1spp_island_data_LL)
+latSRav.dat <- na.omit(ALAge1spp_island_data_LL[,c("lat","avSR")])
+latSRav.dat <- subset(latSRav.dat, avSR > 0) # remove rows with avSR = 0
+head(latSRav.dat)
+latSRav.dat$lavSR.sc <- scale(log(latSRav.dat$avSR), center=T, scale=T)
+head(latSRav.dat)
+latSRav.fit <- lm(lavSR.sc ~ lat, data=latSRav.dat)
+summary(latSRav.fit)
+plot(latSRav.dat$lat, latSRav.dat$lavSR.sc, xlab="latitude", ylab="log SR", pch=19, cex=0.6)
+abline(latSRav.fit, col="red", lwd=3, lty=2)
+
+# mammals
+head(ALAge1spp_island_data_LL)
+latSRmam.dat <- na.omit(ALAge1spp_island_data_LL[,c("lat","mamSR")])
+latSRmam.dat <- subset(latSRmam.dat, mamSR > 0) # remove rows with mamSR = 0
+head(latSRmam.dat)
+latSRmam.dat$lmamSR.sc <- scale(log(latSRmam.dat$mamSR), center=T, scale=T)
+head(latSRmam.dat)
+latSRmam.fit <- lm(lmamSR.sc ~ lat, data=latSRmam.dat)
+summary(latSRmam.fit)
+plot(latSRmam.dat$lat, latSRmam.dat$lmamSR.sc, xlab="latitude", ylab="log SR", pch=19, cex=0.6)
+abline(latSRmam.fit, col="red", lwd=3, lty=2)
+
+# reptiles
+head(ALAge1spp_island_data_LL)
+latSRrept.dat <- na.omit(ALAge1spp_island_data_LL[,c("lat","reptSR")])
+latSRrept.dat <- subset(latSRrept.dat, reptSR > 0) # remove rows with reptSR = 0
+head(latSRrept.dat)
+latSRrept.dat$lreptSR.sc <- scale(log(latSRrept.dat$reptSR), center=T, scale=T)
+head(latSRrept.dat)
+latSRrept.fit <- lm(lreptSR.sc ~ lat, data=latSRrept.dat)
+summary(latSRrept.fit)
+plot(latSRrept.dat$lat, latSRrept.dat$lreptSR.sc, xlab="latitude", ylab="log SR", pch=19, cex=0.6)
+abline(latSRrept.fit, col="red", lwd=3, lty=2)
+
+# amphibians
+head(ALAge1spp_island_data_LL)
+latSRamph.dat <- na.omit(ALAge1spp_island_data_LL[,c("lat","amphSR")])
+latSRamph.dat <- subset(latSRamph.dat, amphSR > 0) # remove rows with amphSR = 0
+head(latSRamph.dat)
+latSRamph.dat$lamphSR.sc <- scale(log(latSRamph.dat$amphSR), center=T, scale=T)
+head(latSRamph.dat)
+latSRamph.fit <- lm(lamphSR.sc ~ lat, data=latSRamph.dat)
+summary(latSRamph.fit)
+plot(latSRamph.dat$lat, latSRamph.dat$lamphSR.sc, xlab="latitude", ylab="log SR", pch=19, cex=0.6)
+abline(latSRamph.fit, col="red", lwd=3, lty=2)
+
+## all species
+head(ALAge1spp_island_data_LL)
+latSRtot.dat <- na.omit(ALAge1spp_island_data_LL[,c("lat","totSR")])
+latSRtot.dat <- subset(latSRtot.dat, totSR > 0) # remove rows with totSR = 0
+head(latSRtot.dat)
+latSRtot.dat$ltotSR.sc <- scale(log(latSRtot.dat$totSR), center=T, scale=T)
+head(latSRtot.dat)
+latSRtot.fit <- lm(ltotSR.sc ~ lat, data=latSRtot.dat)
+summary(latSRtot.fit)
+plot(latSRtot.dat$lat, latSRtot.dat$ltotSR.sc, xlab="latitude", ylab="log SR", pch=19, cex=0.6)
+abline(latSRtot.fit, col="red", lwd=3, lty=2)
+
+
+## plot island size versus latitude in ggplot2
+head(ALAge1spp_island_data_LL)
+islandA.lat.plot <- ggplot(ALAge1spp_island_data_LL, aes(x=lat, y=areakm2)) +
+  geom_point() +
+  scale_y_log10() +
+  geom_smooth(method="lm", se=T, color="blue") +
+  #geom_smooth(method="gam", se=T, color="red") +
+  xlab("latitude") +
+  ylab("island area (km2)") +
+  theme_minimal()
+islandA.lat.plot
+
+islandA.lat.fit <- lm(log10(areakm2) ~ lat, data=ALAge1spp_island_data_LL)
+summary(islandA.lat.fit)
+linreg.ER(ALAge1spp_island_data_LL$lat, log10(ALAge1spp_island_data_LL$areakm2))
+
+lat.vec <- seq(min(ALAge1spp_island_data_LL$lat, na.rm=T), max(ALAge1spp_island_data_LL$lat, na.rm=T), length.out=100)
+y.vec <- 10^predict(islandA.lat.fit, newdata=data.frame(lat=lat.vec), interval="confidence")
+
+
+islandA.pred <- data.frame(lat=lat.vec, areakm2med=y.vec[,1], areakm2up=y.vec[,3], areakm2low=y.vec[,2])
+head(islandA.pred)
+
+# export
+setwd("~/Documents/Papers/Biogeography/Aus Isl traits/out")
+write.csv(islandA.pred, "islandA_lat_pred.csv", row.names=F)
+
+
+## merge centroid coordinates with island area (full sample)
+setwd("~/Documents/Papers/Biogeography/Aus Isl traits/out")
+islcentroids <- read.csv("ausislcentroids.csv", header=T)
+islareas <- read.csv("ausislareas.csv", header=T)
+head(islcentroids)
+head(islareas)
+
+# merge
+islcentroids_areas <- merge(islcentroids, islareas, by="FID", all.x=T)
+dim(islcentroids_areas)
+head(islcentroids_areas)
+islcentroids_areas$areakm2 <- islcentroids_areas$area_2/1e6
+head(islcentroids_areas)
+
+# export
+setwd("~/Documents/Papers/Biogeography/Aus Isl traits/out")
+write.csv(islcentroids_areas, "ausislcentroids_areas.csv", row.names=F)
+
+# plot area vs. latitude with ggplot2
+islandA.lat.plot2 <- ggplot(islcentroids_areas, aes(x=ycoord_2, y=areakm2)) +
+  geom_point() +
+  scale_y_log10() +
+  geom_smooth(method="lm", se=T, color="blue") +
+  #geom_smooth(method="gam", se=T, color="red") +
+  xlab("latitude") +
+  ylab("island area (km2)") +
+  theme_minimal()
+islandA.lat.plot2
+
+islandA.lat.fit2 <- lm(log10(areakm2) ~ ycoord_2, data=islcentroids_areas)
+summary(islandA.lat.fit2)
+linreg.ER(islcentroids_areas$ycoord_2, log10(islcentroids_areas$areakm2))
+
+lat.vec2 <- seq(min(islcentroids_areas$ycoord_2, na.rm=T), max(islcentroids_areas$ycoord_2, na.rm=T), length.out=100)
+y.vec2 <- 10^predict(islandA.lat.fit2, newdata=data.frame(ycoord_2=lat.vec2), interval="confidence")
+
+islandA.pred2 <- data.frame(lat=lat.vec2, areakm2med=y.vec2[,1], areakm2up=y.vec2[,3], areakm2low=y.vec2[,2])
+head(islandA.pred2)
+
+# export
+setwd("~/Documents/Papers/Biogeography/Aus Isl traits/out")
+write.csv(islandA.pred2, "islandA_lat_pred2.csv", row.names=F)
+
+
+## plot overlapping probability density functions for island area
+head(ALAge1spp_island_data_LL)
+islandA.dens.plot <- ggplot(ALAge1spp_island_data_LL, aes(x=areakm2)) +
+  geom_density(fill="lightblue", alpha=0.5) +
+  scale_x_log10(breaks=c(0.00001,0.0001,0.001,0.01,0.1,1,10,100,1000),
+                labels=c("0.00001","0.0001","0.001","0.01","0.1","1","10","100","1000")) +
+  xlab(expression(paste("island area (km" ^2,")"))) +
+  ylab("density") +
+  theme(axis.title.x = element_text(size = 14),
+        axis.title.y = element_text(size = 16),
+        axis.text.x = element_text(size = 16),
+        axis.text.y = element_text(size = 12))
+islandA.dens.plot
+
+
+head(islcentroids_areas)
+islandA.dens.plot2 <- ggplot(islcentroids_areas, aes(x=areakm2)) +
+  geom_density(fill="lightgreen", alpha=0.5) +
+  scale_x_log10(breaks=c(0.00001,0.0001,0.001,0.01,0.1,1,10,100,1000),
+                labels=c("0.00001","0.0001","0.001","0.01","0.1","1","10","100","1000")) +
+  xlab(expression(paste("island area (km" ^2,")"))) +
+  ylab("density") +
+  theme(axis.title.x = element_text(size = 14),
+        axis.title.y = element_text(size = 16),
+        axis.text.x = element_text(size = 16),
+        axis.text.y = element_text(size = 12))
+islandA.dens.plot2
+
+# overlay
+islandA.dens.plot + 
+  geom_density(data=islcentroids_areas, aes(x=areakm2), fill="lightgreen", alpha=0.5)
+
+# add vertical lines for median and mean
+options(scipen = 999)
+islandA.dens.plot + 
+  geom_density(data=islcentroids_areas, aes(x=areakm2), fill="lightgreen", alpha=0.5) +
+  geom_vline(aes(xintercept=median(islcentroids_areas$areakm2, na.rm=T)), color="darkgreen", linetype="dashed", size=1) +
+  geom_vline(aes(xintercept=median(ALAge1spp_island_data_LL$areakm2, na.rm=T)), color="darkblue", linetype="dashed", size=1) +
+  annotate("text", x=median(islcentroids_areas$areakm2, na.rm=T), y=0.15, label="median all islands", color="darkgreen", angle=90, vjust=-0.5, size=5) +
+  annotate("text", x=median(ALAge1spp_island_data_LL$areakm2, na.rm=T), y=0.12, label="median ALA-sampled islands", color="darkblue", angle=90, vjust=-0.5, size=5)
+
+
+############################################################
+## Supplementary figure:
+## Total Jaccard dissimilarity, turnover, and nestedness
+## as functions of inter-island distance by taxon
+############################################################
+
+library(dplyr)
+library(tidyr)
+library(ggplot2)
+library(betapart)
+
+############################################################
+## 1. Prepare presence-absence matrices
+############################################################
+prep_pa_matrix <- function(df, id_col = "FID") {
+  
+  ids <- df[[id_col]]
+  
+  mat <- as.matrix(df[, setdiff(names(df), id_col)])
+  mat <- (mat > 0) * 1
+  mat[is.na(mat)] <- 0
+  
+  rownames(mat) <- as.character(ids)
+  
+  keep_rows <- rowSums(mat) > 0
+  mat <- mat[keep_rows, , drop = FALSE]
+  
+  return(mat)
+}
+
+av_pa   <- prep_pa_matrix(av_pres_mat_df_noZero,   id_col = "FID")
+mam_pa  <- prep_pa_matrix(mam_pres_mat_df_noZero,  id_col = "FID")
+rept_pa <- prep_pa_matrix(rept_pres_mat_df_noZero, id_col = "FID")
+amph_pa <- prep_pa_matrix(amph_pres_mat_df_noZero, id_col = "FID")
+
+
+############################################################
+## 2. Prepare pairwise inter-island distance data
+############################################################
+prepare_distance_pairs <- function(dist_df,
+                                   id1_col = "InputID",
+                                   id2_col = "TargetID",
+                                   distance_col = "Distance",
+                                   distance_divisor = 1000) {
+  
+  out <- dist_df %>%
+    mutate(
+      island_j_raw = as.character(.data[[id1_col]]),
+      island_k_raw = as.character(.data[[id2_col]]),
+      island_1 = pmin(island_j_raw, island_k_raw),
+      island_2 = pmax(island_j_raw, island_k_raw),
+      distance = as.numeric(.data[[distance_col]]) / distance_divisor
+    ) %>%
+    select(island_1, island_2, distance) %>%
+    filter(!is.na(distance), distance > 0) %>%
+    distinct(island_1, island_2, .keep_all = TRUE)
+  
+  return(out)
+}
+
+isldistbtw_long <- prepare_distance_pairs(
+  dist_df = isldistbtw,
+  id1_col = "InputID",
+  id2_col = "TargetID",
+  distance_col = "Distance",
+  distance_divisor = 1000
+)
+
+
+############################################################
+## 3. Calculate beta components and join distances
+############################################################
+make_beta_component_long <- function(pa_mat,
+                                     dist_long,
+                                     taxon) {
+  
+  bp <- betapart::beta.pair(pa_mat, index.family = "jaccard")
+  
+  beta_jac <- as.matrix(bp$beta.jac)
+  beta_jtu <- as.matrix(bp$beta.jtu)
+  beta_jne <- as.matrix(bp$beta.jne)
+  
+  upper_idx <- upper.tri(beta_jac)
+  
+  out <- tibble(
+    taxon = taxon,
+    island_j_raw = rownames(beta_jac)[row(beta_jac)[upper_idx]],
+    island_k_raw = colnames(beta_jac)[col(beta_jac)[upper_idx]],
+    `total Jaccard` = as.numeric(beta_jac[upper_idx]),
+    turnover = as.numeric(beta_jtu[upper_idx]),
+    nestedness = as.numeric(beta_jne[upper_idx])
+  ) %>%
+    mutate(
+      island_j_raw = as.character(island_j_raw),
+      island_k_raw = as.character(island_k_raw),
+      island_1 = pmin(island_j_raw, island_k_raw),
+      island_2 = pmax(island_j_raw, island_k_raw)
+    ) %>%
+    left_join(dist_long, by = c("island_1", "island_2")) %>%
+    pivot_longer(
+      cols = c(`total Jaccard`, turnover, nestedness),
+      names_to = "component",
+      values_to = "value"
+    ) %>%
+    mutate(
+      taxon = dplyr::recode(
+        taxon,
+        "Birds" = "birds",
+        "Mammals" = "mammals",
+        "Reptiles" = "reptiles",
+        "Amphibians" = "amphibians"
+      ),
+      taxon = factor(
+        taxon,
+        levels = c("birds", "mammals", "reptiles", "amphibians")
+      ),
+      component = factor(
+        component,
+        levels = c("total Jaccard", "turnover", "nestedness")
+      )
+    ) %>%
+    filter(
+      !is.na(distance),
+      !is.na(value),
+      !is.na(component),
+      distance > 0
+    )
+  
+  return(out)
+}
+
+
+############################################################
+## 4. Build long dataframe for all taxa
+############################################################
+species_beta_components_long <- bind_rows(
+  make_beta_component_long(av_pa,   isldistbtw_long, "Birds"),
+  make_beta_component_long(mam_pa,  isldistbtw_long, "Mammals"),
+  make_beta_component_long(rept_pa, isldistbtw_long, "Reptiles"),
+  make_beta_component_long(amph_pa, isldistbtw_long, "Amphibians")
+)
+
+## Check labels
+table(species_beta_components_long$taxon, useNA = "ifany")
+table(species_beta_components_long$component, useNA = "ifany")
+
+
+############################################################
+## 5. Sanity check
+############################################################
+beta_check <- species_beta_components_long %>%
+  pivot_wider(
+    names_from = component,
+    values_from = value
+  ) %>%
+  mutate(
+    decomposition_error = `total Jaccard` - (turnover + nestedness)
+  )
+
+summary(beta_check$decomposition_error)
+
+max(abs(beta_check$decomposition_error), na.rm = TRUE)
+
+
+############################################################
+## 6. Plot
+############################################################
+set.seed(123)
+
+point_n <- 20000
+
+species_beta_components_points <- species_beta_components_long %>%
+  group_by(taxon, component) %>%
+  group_modify(~ slice_sample(.x, n = min(nrow(.x), point_n))) %>%
+  ungroup()
+
+species_beta_components_plot <- ggplot() +
+  geom_point(
+    data = species_beta_components_points,
+    aes(
+      x = log10(distance),
+      y = value,
+      colour = component
+    ),
+    alpha = 0.035,
+    size = 0.35
+  ) +
+  geom_smooth(
+    data = species_beta_components_long,
+    aes(
+      x = log10(distance),
+      y = value,
+      colour = component,
+      fill = component
+    ),
+    method = "gam",
+    formula = y ~ s(x, k = 4),
+    se = TRUE,
+    linewidth = 0.9,
+    alpha = 0.15
+  ) +
+  facet_wrap(~ taxon, ncol = 2) +
+  scale_colour_manual(
+    values = c(
+      "total Jaccard" = "black",
+      "turnover" = "#0072B2",
+      "nestedness" = "#D55E00"
+    ),
+    drop = FALSE
+  ) +
+  scale_fill_manual(
+    values = c(
+      "total Jaccard" = "grey40",
+      "turnover" = "#0072B2",
+      "nestedness" = "#D55E00"
+    ),
+    drop = FALSE
+  ) +
+  coord_cartesian(ylim = c(0, 1)) +
+  theme_classic(base_size = 12) +
+  theme(
+    legend.position = "top",
+    legend.title = element_blank(),
+    strip.background = element_blank(),
+    strip.text = element_text(face = "bold")
+  ) +
+  labs(
+    x = expression(log[10]~"inter-island distance (km)"),
+    y = expression(beta~"diversity component")
+  )
+
+species_beta_components_plot
