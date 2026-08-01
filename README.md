@@ -14,6 +14,19 @@ Accompanies paper:<br>
 <br>
 Bradshaw, CJA, A Naglis, F Saltré, C Mudge, J Llewelyn. Island biogeography similarly predicts species and trait diversity of vertebrate communities on oceanic islands (in preparation)<br>
 
+## Overview
+This repository contains the R workflow and input data used to examine how island area and isolation relate to vertebrate species richness and functional trait diversity across Australian islands. Analyses cover birds, mammals, reptiles, and amphibians for species richness, with trait-space analyses for birds and mammals.
+
+## Workflow
+1. Load Australian island, mainland, and distance layers, then obtain Atlas of Living Australia occurrence records for each vertebrate group.
+2. Exclude mainland records and intersect occurrences with island polygons in QGIS to assign the shared island identifier (`FID`).
+3. Remove introduced, marine, ambiguous, and otherwise unsuitable records; standardise taxonomy; then calculate unique species richness for each island.
+4. Model species richness against island area and mainland isolation, including boosted-regression-tree analyses of relative predictor influence.
+5. Match cleaned bird and mammal records to AVONET and SahulTraits data, respectively; calculate Gower distances and principal-coordinate trait spaces; and estimate functional-diversity metrics.
+6. Calculate pairwise species and functional dissimilarity among islands, partitioning beta diversity into turnover and nestedness components, and relate these to between-island distance.
+
+The workflow is implemented in dependency order in `scripts/islbiogeogrtraits.R`. It is designed for interactive execution because later sections reuse objects created earlier and require local intermediate GIS and RDS files.
+
 ## <a href="https://github.com/cjabradshaw/AusIslBiogeogrTraits/tree/main/scripts">Scripts</a>
 - <code>islbiogeogrtraits.R</code>: R code for all analyses
 

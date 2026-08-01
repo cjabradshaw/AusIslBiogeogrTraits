@@ -57,6 +57,32 @@ linreg.ER <- function(x,y) { # where x and y are vectors of the same length; cal
   return(c(ER,r.sq.adj))
 }
 
+canonical_pair_key <- function(first_id, second_id) {
+  paste(pmin(as.character(first_id), as.character(second_id)),
+        pmax(as.character(first_id), as.character(second_id)),
+        sep = "_")
+}
+
+add_pair_distances <- function(pair_data, distance_data) {
+  distance_key <- paste(as.character(distance_data$InputID),
+                        as.character(distance_data$TargetID),
+                        sep = "_")
+  if (anyDuplicated(distance_key)) {
+    stop("Distance data contain duplicate directed island pairs.")
+  }
+
+  pair_key <- paste(as.character(pair_data$FID),
+                    as.character(pair_data$TargetFID),
+                    sep = "_")
+  distance_index <- match(pair_key, distance_key)
+  if (anyNA(distance_index)) {
+    stop("Missing between-island distances for one or more island pairs.")
+  }
+
+  pair_data$distkm <- as.numeric(distance_data$Distance[distance_index]) / 1000
+  pair_data
+}
+
 
 ############################
 ## all Australian islands
@@ -567,7 +593,7 @@ setwd("~/Documents/Papers/Biogeography/Aus Isl traits/rds")
 saveRDS(ausmamala.vect2, file = "ausmamalavect2.rds")
 saveRDS(ausavala.vect2, file = "ausavalavect2.rds")
 saveRDS(ausreptala.vect2, file = "ausreptalavect2.rds")
-saveRDS(ausamphala.vect2, file = "ausreptalavect2.rds")
+saveRDS(ausamphala.vect2, file = "ausamphalavect2.rds")
 saveRDS(ausislescorr, file = "ausislescorr.rds")
 
 # write to shapefiles for faster processing in QGIS
@@ -3382,34 +3408,6 @@ head(predAmphSR.sort)
 setwd("~/Documents/Papers/Biogeography/Aus Isl traits/out")
 write.csv(predAmphSR.sort, "predAmphSRsort.csv", row.names=FALSE)
 
-
-# reptiles
-predReptlSR.mat <- matrix(data=NA, nrow=iter, ncol=length(lareakm2.vec)) # storage matrix
-for (i in 1:iter) {
-  # resample slope
-  slope.rsmp <- rnorm(n=length(lareakm2.vec), mean=as.numeric(reptausislSARlinfit.slope), 
-                      sd=as.numeric(reptausislSARlinfit.slope.se))
-  # resample intercept
-  int.rsmp <- rnorm(n=length(lareakm2.vec), mean=as.numeric(reptausislSARlinfit.intercept), 
-                    sd=as.numeric(reptausislSARlinfit.intercept.se)) 
-  # predict log SR
-  predReptlSR.mat[i,] <- int.rsmp + lareakm2.vec*slope.rsmp
-}
-predReptlSR.mn <- apply(predReptlSR.mat, MARGIN=2, median, na.rm=T)
-predReptlSR.up <- apply(predReptlSR.mat, MARGIN=2, quantile, probs=0.975, na.rm=T)
-predReptlSR.lo <- apply(predReptlSR.mat, MARGIN=2, quantile, probs=0.025, na.rm=T)
-
-predReptSR.dat <- data.frame(areakm2=10^lareakm2.vec,
-                             predReptSR.mn=10^predReptlSR.mn,
-                             predReptSR.up=10^predReptlSR.up,
-                             predReptSR.lo=10^predReptlSR.lo)
-predReptSR.sort <- predReptSR.dat[order(predReptSR.dat$areakm2, decreasing=T),]
-head(predReptSR.sort)
-
-# export
-setwd("~/Documents/Papers/Biogeography/Aus Isl traits/out")
-write.csv(predReptSR.sort, "predReptSRsort.csv", row.names=FALSE)
-
 # vertebrates (mammals + birds + amphibians + reptiles)
 predVertlSR.mat <- matrix(data=NA, nrow=iter, ncol=length(lareakm2.vec)) # storage matrix
 for (i in 1:iter) {
@@ -4975,42 +4973,13 @@ str(mam.Jacc.melt)
 dim(mam.Jacc.melt)
 
 ## remove identical pairs
-mam.Jacc.melt <- mam.Jacc.melt[!duplicated(t(apply(mam.Jacc.melt, 1, sort))), ]
+mam.Jacc.melt <- mam.Jacc.melt[
+  !duplicated(canonical_pair_key(mam.Jacc.melt$FID, mam.Jacc.melt$TargetFID)),
+]
 dim(mam.Jacc.melt)
 
-## cycle through island FIDs and add physical distance to data frame
-dist.vec <- rep(NA, dim(mam.Jacc.melt)[1])
-
-## find factors of number of rows in mam.Jacc.melt
-find_factors <- function(n) {
-  factors <- which(n %% 1:n == 0)
-  return(factors)
-}
-dim.factors <- find_factors(dim(mam.Jacc.melt)[1])
-dim.factors
-
-itdiv <- dim.factors[length(dim.factors)-3] # use 4th-largest factor as the iteration divisor
-
-# creating and registering the cluster
-local.cluster <- parallel::makeCluster(
-  parallel::detectCores() - 1,
-  type = "PSOCK"
-)
-doParallel::registerDoParallel(cl = local.cluster)
-
-for (m in 1:dim(mam.Jacc.melt)[1]) {
-  FID.it.dists <- subset(isldistbtw, InputID == mam.Jacc.melt$FID[m])
-  dist.vec[m] <- FID.it.dists$Distance[which(FID.it.dists$TargetID == mam.Jacc.melt$TargetFID[m])] / 1000 # convert to km
-    if (m %% itdiv == 0) {
-      print(paste("m = ", m, " of ", dim(mam.Jacc.melt)[1], " (", round(m/dim(mam.Jacc.melt)[1]*100, 1), "%)", sep=""))
-    } # end if
-} # end m loop
-
-# stopping the cluster
-parallel::stopCluster(cl = local.cluster)
-
-## add to mam.Jacc.melt
-mam.Jacc.melt$distkm <- dist.vec
+## add physical distance to each island pair
+mam.Jacc.melt <- add_pair_distances(mam.Jacc.melt, isldistbtw)
 head(mam.Jacc.melt)
 dim(mam.Jacc.melt)
 
@@ -5158,42 +5127,13 @@ str(av.Jacc.melt)
 dim(av.Jacc.melt)
 
 ## remove identical pairs
-av.Jacc.melt <- av.Jacc.melt[!duplicated(t(apply(av.Jacc.melt, 1, sort))), ]
+av.Jacc.melt <- av.Jacc.melt[
+  !duplicated(canonical_pair_key(av.Jacc.melt$FID, av.Jacc.melt$TargetFID)),
+]
 dim(av.Jacc.melt)
 
-## cycle through island FIDs and add physical distance to data frame
-dist.vec <- rep(NA, dim(av.Jacc.melt)[1])
-
-## find factors of number of rows in av.Jacc.melt
-find_factors <- function(n) {
-  factors <- which(n %% 1:n == 0)
-  return(factors)
-}
-dim.factors <- find_factors(dim(av.Jacc.melt)[1])
-dim.factors
-
-itdiv <- dim.factors[length(dim.factors)-1] # use 2nd-largest factor as the iteration divisor
-
-# creating and registering the cluster
-local.cluster <- parallel::makeCluster(
-  parallel::detectCores() - 1,
-  type = "PSOCK"
-)
-doParallel::registerDoParallel(cl = local.cluster)
-
-for (m in 1:dim(av.Jacc.melt)[1]) {
-  FID.it.dists <- subset(isldistbtw, InputID == av.Jacc.melt$FID[m])
-  dist.vec[m] <- FID.it.dists$Distance[which(FID.it.dists$TargetID == av.Jacc.melt$TargetFID[m])] / 1000 # convert to km
-  if (m %% itdiv == 0) {
-    print(paste("m = ", m, " of ", dim(av.Jacc.melt)[1], " (", round(m/dim(av.Jacc.melt)[1]*100, 1), "%)", sep=""))
-  } # end if
-} # end m loop
-
-# stopping the cluster
-parallel::stopCluster(cl = local.cluster)
-
-## add to av.Jacc.melt
-av.Jacc.melt$distkm <- dist.vec
+## add physical distance to each island pair
+av.Jacc.melt <- add_pair_distances(av.Jacc.melt, isldistbtw)
 head(av.Jacc.melt)
 dim(av.Jacc.melt)
 
@@ -5355,42 +5295,13 @@ str(rept.Jacc.melt)
 dim(rept.Jacc.melt)
 
 ## remove identical pairs
-rept.Jacc.melt <- rept.Jacc.melt[!duplicated(t(apply(rept.Jacc.melt, 1, sort))), ]
+rept.Jacc.melt <- rept.Jacc.melt[
+  !duplicated(canonical_pair_key(rept.Jacc.melt$FID, rept.Jacc.melt$TargetFID)),
+]
 dim(rept.Jacc.melt)
 
-## cycle through island FIDs and add physical distance to data frame
-dist.vec <- rep(NA, dim(rept.Jacc.melt)[1])
-
-## find factors of number of rows in rept.Jacc.melt
-find_factors <- function(n) {
-  factors <- which(n %% 1:n == 0)
-  return(factors)
-}
-dim.factors <- find_factors(dim(rept.Jacc.melt)[1])
-dim.factors
-
-itdiv <- dim.factors[length(dim.factors)-1] # use 2nd-largest factor as the iteration divisor
-
-# creating and registering the cluster
-local.cluster <- parallel::makeCluster(
-  parallel::detectCores() - 1,
-  type = "PSOCK"
-)
-doParallel::registerDoParallel(cl = local.cluster)
-
-for (m in 1:dim(rept.Jacc.melt)[1]) {
-  FID.it.dists <- subset(isldistbtw, InputID == rept.Jacc.melt$FID[m])
-  dist.vec[m] <- FID.it.dists$Distance[which(FID.it.dists$TargetID == rept.Jacc.melt$TargetFID[m])] / 1000 # convert to km
-  if (m %% itdiv == 0) {
-    print(paste("m = ", m, " of ", dim(rept.Jacc.melt)[1], " (", round(m/dim(rept.Jacc.melt)[1]*100, 1), "%)", sep=""))
-  } # end if
-} # end m loop
-
-# stopping the cluster
-parallel::stopCluster(cl = local.cluster)
-
-## add to rept.Jacc.melt
-rept.Jacc.melt$distkm <- dist.vec
+## add physical distance to each island pair
+rept.Jacc.melt <- add_pair_distances(rept.Jacc.melt, isldistbtw)
 head(rept.Jacc.melt)
 dim(rept.Jacc.melt)
 
@@ -5552,42 +5463,13 @@ str(amph.Jacc.melt)
 dim(amph.Jacc.melt)
 
 ## remove identical pairs
-amph.Jacc.melt <- amph.Jacc.melt[!duplicated(t(apply(amph.Jacc.melt, 1, sort))), ]
+amph.Jacc.melt <- amph.Jacc.melt[
+  !duplicated(canonical_pair_key(amph.Jacc.melt$FID, amph.Jacc.melt$TargetFID)),
+]
 dim(amph.Jacc.melt)
 
-## cycle through island FIDs and add physical distance to data frame
-dist.vec <- rep(NA, dim(amph.Jacc.melt)[1])
-
-## find factors of number of rows in amph.Jacc.melt
-find_factors <- function(n) {
-  factors <- which(n %% 1:n == 0)
-  return(factors)
-}
-dim.factors <- find_factors(dim(amph.Jacc.melt)[1])
-dim.factors
-
-itdiv <- dim.factors[length(dim.factors)-1] # use 2nd-largest factor as the iteration divisor
-
-# creating and registering the cluster
-local.cluster <- parallel::makeCluster(
-  parallel::detectCores() - 1,
-  type = "PSOCK"
-)
-doParallel::registerDoParallel(cl = local.cluster)
-
-for (m in 1:dim(amph.Jacc.melt)[1]) {
-  FID.it.dists <- subset(isldistbtw, InputID == amph.Jacc.melt$FID[m])
-  dist.vec[m] <- FID.it.dists$Distance[which(FID.it.dists$TargetID == amph.Jacc.melt$TargetFID[m])] / 1000 # convert to km
-  if (m %% itdiv == 0) {
-    print(paste("m = ", m, " of ", dim(amph.Jacc.melt)[1], " (", round(m/dim(amph.Jacc.melt)[1]*100, 1), "%)", sep=""))
-  } # end if
-} # end m loop
-
-# stopping the cluster
-parallel::stopCluster(cl = local.cluster)
-
-## add to amph.Jacc.melt
-amph.Jacc.melt$distkm <- dist.vec
+## add physical distance to each island pair
+amph.Jacc.melt <- add_pair_distances(amph.Jacc.melt, isldistbtw)
 head(amph.Jacc.melt)
 dim(amph.Jacc.melt)
 
@@ -6083,10 +5965,10 @@ for(i in 1:length(hvs)) {
 }
 
 # distances between all centroids
-hypervolume_distance <- combn(names(hvs), 2, function(pairNames) {
+hv_centroid_distances <- combn(names(hvs), 2, function(pairNames) {
   hv1 <- hvs[[pairNames[1]]]
   hv2 <- hvs[[pairNames[2]]]
-  distance <- hypervolume_distance(hv1, hv2,type="centroid")
+  distance <- hypervolume::hypervolume_distance(hv1, hv2, type="centroid")
   list(pair = pairNames, distance = distance)
 }, simplify = FALSE)
 
@@ -6098,7 +5980,7 @@ rownames(distance_matrix) <- names(hvs)
 colnames(distance_matrix) <- names(hvs)
 
 # fill matrix with distances
-for(item in hypervolume_distance) {
+for(item in hv_centroid_distances) {
   pair <- item$pair
   distance <- item$distance
   distance_matrix[pair[1], pair[2]] <- distance
@@ -7014,10 +6896,10 @@ for(i in 1:length(hvs)) {
 }
 
 # distances between all centroids
-hypervolume_distance <- combn(names(hvs), 2, function(pairNames) {
+hv_centroid_distances <- combn(names(hvs), 2, function(pairNames) {
   hv1 <- hvs[[pairNames[1]]]
   hv2 <- hvs[[pairNames[2]]]
-  distance <- hypervolume_distance(hv1, hv2,type="centroid")
+  distance <- hypervolume::hypervolume_distance(hv1, hv2, type="centroid")
   list(pair = pairNames, distance = distance)
 }, simplify = FALSE)
 
@@ -7029,7 +6911,7 @@ rownames(distance_matrix) <- names(hvs)
 colnames(distance_matrix) <- names(hvs)
 
 # fill matrix with distances
-for(item in hypervolume_distance) {
+for(item in hv_centroid_distances) {
   pair <- item$pair
   distance <- item$distance
   distance_matrix[pair[1], pair[2]] <- distance
