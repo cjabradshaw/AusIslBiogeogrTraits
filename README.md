@@ -1,5 +1,5 @@
 # Island biogeography predicts vertebrate 🦅🦎🦘🐸 trait space
-<img align="right" src="www/aus islands map.jpg" alt="islands of Australia" width="350" style="margin-bottom: 20px">
+<a href="https://doi.org/10.5281/zenodo.21736674"><img src="https://zenodo.org/badge/DOI/10.5281/zenodo.21736674.svg" alt="DOI"></a><img align="right" src="www/aus islands map.jpg" alt="islands of Australia" width="350" style="margin-bottom: 20px">
 
 <br>
 Corey Bradshaw<br>
