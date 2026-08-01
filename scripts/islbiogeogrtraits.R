@@ -2,7 +2,7 @@
 ## Corey Bradshaw & John Llewelyn
 ## Global Ecology, Flinders University
 ## globalecologyflinders.com
-## July 2025
+## July 2025 / updated August 2026
 
 library(boot)
 library(colorBlindness)
