@@ -12,7 +12,7 @@ John Llewelyn<br>
 <br>
 Accompanies paper:<br>
 <br>
-Bradshaw, CJA, A Naglis, F Saltré, C Mudge, J Llewelyn. Island biogeography similarly predicts species and trait diversity of vertebrate communities on oceanic islands (in preparation)<br>
+Bradshaw, CJA, A Naglis, F Saltré, C Mudge, C Bellard, G Strona, V Weisbecker, AE Reside, CR Dickman, J Llewelyn. Species richness and trait diversity show parallel island-biogeographic patterns across Australian islands. In review<br>
 
 ## Overview
 This repository contains the R workflow and input data used to examine how island area and isolation relate to vertebrate species richness and functional trait diversity across Australian islands. Analyses cover birds, mammals, reptiles, and amphibians for species richness, with trait-space analyses for birds and mammals.
