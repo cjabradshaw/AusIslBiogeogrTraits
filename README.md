@@ -15,7 +15,7 @@ Accompanies paper:<br>
 Bradshaw, CJA, A Naglis, F Saltré, C Mudge, C Bellard, G Strona, V Weisbecker, AE Reside, CR Dickman, J Llewelyn. Species richness and trait diversity show parallel island-biogeographic patterns across Australian islands. In review<br>
 
 ## Overview
-This repository contains the R workflow and input data used to examine how island area and isolation relate to vertebrate species richness and functional trait diversity across Australian islands. Analyses cover birds, mammals, reptiles, and amphibians for species richness, with trait-space analyses for birds and mammals.
+This repository contains the R workflow and input data used to examine how island area and isolation relate to vertebrate species richness and functional trait diversity across Australian islands. Analyses cover birds, mammals, reptiles, and amphibians for species richness, with trait-space analyses for all four groups where complete trait coverage permits.
 
 ## Workflow
 1. Load Australian island, mainland, and distance layers, then obtain Atlas of Living Australia occurrence records for each vertebrate group.
@@ -23,7 +23,10 @@ This repository contains the R workflow and input data used to examine how islan
 3. Remove introduced, marine, ambiguous, and otherwise unsuitable records; standardise taxonomy; then calculate unique species richness for each island.
 4. Model species richness against island area and mainland isolation, including boosted-regression-tree analyses of relative predictor influence.
 5. Match cleaned bird and mammal records to AVONET and SahulTraits data, respectively; calculate Gower distances and principal-coordinate trait spaces; and estimate functional-diversity metrics.
-6. Calculate pairwise species and functional dissimilarity among islands, partitioning beta diversity into turnover and nestedness components, and relate these to between-island distance.
+6. Match reptiles to ReptTraits and amphibians to AmphiBIO plus the amphibian morphology database; analyse separate trait suites for body size/life history, ecology, and morphology, retaining coverage and source provenance rather than imputing missing values.
+7. Classify islands with no records as either explicitly confirmed zeros or unknown survey status; export sensitivity models that compare recorded-presence, confirmed-zero, and all-no-records-as-zero scenarios.
+8. Compare observed functional richness with richness-constrained random assemblages drawn from the regional trait pool, reporting null intervals, standardised effect sizes, and area/isolation models.
+9. Calculate pairwise species and functional dissimilarity among islands, partitioning beta diversity into turnover and nestedness components, and relate these to between-island distance.
 
 The workflow is implemented in dependency order in `scripts/islbiogeogrtraits.R`. It is designed for interactive execution because later sections reuse objects created earlier and require local intermediate GIS and RDS files.
 
@@ -55,6 +58,15 @@ Due to file-size constraints in Github, we do not provide the *.rds (serialised 
 
 #### Mammals
 - <em>SahulTraitsMam.csv</em>: SahulTraits mammal 🦘 traits database
+
+#### Reptiles and amphibians
+- <em>ReptTraits_v1-2.xlsx</em>: ReptTraits reptile ecological-trait database (<a href="https://doi.org/10.1038/s41597-024-03079-5">doi:10.1038/s41597-024-03079-5</a>)
+- <em>amphibians/AmphiBIO_v1/AmphiBIO_v1.csv</em>: AmphiBIO amphibian ecological traits (<a href="https://doi.org/10.1038/sdata.2017.123">doi:10.1038/sdata.2017.123</a>)
+- <em>amphibians/amphibian traits database /</em>: amphibian morphological measurements from the amphibian traits database (<a href="https://doi.org/10.1111/geb.13656">doi:10.1111/geb.13656</a>)
+
+The script writes trait-suite coverage, unmatched species, functional-diversity indices, and a provenance table to the configured output directory. Trait suites use complete-case species only; missing values are not silently imputed.
+
+Islands without occurrence records are not treated as confirmed absences by default. To provide evidence-based confirmed-zero islands, set `AUS_CONFIRMED_ZERO_FID_FILE` to a CSV containing an `FID` column before running the ordered analysis. The script also writes richness-constrained functional-richness null-model outputs for each successfully fitted trait suite; these use the observed island richness as the fixed sample size and do not impute missing traits.
 
 ## Required R libraries
 <code>dismo</code>, <code>dplyr</code>, <code>galah</code>, <code>gawdis</code>, <code>gbm</code>, <code>ggplot2</code>, <code>gridExtra</code>, <code>mFD</code>, <code>readxl</code>,<code>sf</code>, <code>terra</code>

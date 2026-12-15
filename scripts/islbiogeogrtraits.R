@@ -25,6 +25,8 @@ library(terra)
 library(tibble)
 library(tidyr)
 
+repo_start_dir <- getwd()
+
 # functions
 AICc <- function(...) {
   models <- list(...)
@@ -81,6 +83,462 @@ add_pair_distances <- function(pair_data, distance_data) {
 
   pair_data$distkm <- as.numeric(distance_data$Distance[distance_index]) / 1000
   pair_data
+}
+
+normalise_trait_species <- function(x) {
+  x <- trimws(as.character(x))
+  x <- gsub("_", " ", x, fixed = TRUE)
+  x <- gsub("\\s+", " ", x)
+  x
+}
+
+read_reptile_trait_source <- function(path) {
+  if (!file.exists(path)) {
+    stop("ReptTraits file not found: ", path)
+  }
+  rept_traits <- readxl::read_excel(
+    path,
+    sheet = "Data",
+    na = c("", "NA", "N/A", "na")
+  )
+  rept_traits$scientific <- normalise_trait_species(rept_traits$Species)
+  rept_traits$record_source <- "ReptTraits v1-2 (10.1038/s41597-024-03079-5)"
+  rept_traits$value_source <- "secondary compilation"
+  rept_traits
+}
+
+read_amphibian_trait_sources <- function(amphibian_dir) {
+  ecological_path <- file.path(amphibian_dir, "AmphiBIO_v1", "AmphiBIO_v1.csv")
+  morphology_dir <- file.path(amphibian_dir, "amphibian traits database ")
+  morphology_paths <- file.path(morphology_dir, c("Anura.csv", "Caudata.csv", "Gymnophiona.csv"))
+
+  if (!file.exists(ecological_path)) {
+    stop("AmphiBIO file not found: ", ecological_path)
+  }
+  if (!all(file.exists(morphology_paths))) {
+    stop("One or more amphibian morphology files are missing in: ", morphology_dir)
+  }
+
+  ecological <- read.csv(
+    ecological_path,
+    na.strings = c("", "NA", "N/A", "na"),
+    fileEncoding = "latin1",
+    check.names = FALSE,
+    stringsAsFactors = FALSE
+  )
+  ecological$scientific <- normalise_trait_species(ecological$Species)
+  ecological$record_source <- "AmphiBIO v1 (10.1038/sdata.2017.123)"
+  ecological$value_source <- "secondary compilation"
+
+  morphology <- dplyr::bind_rows(
+    lapply(morphology_paths, function(path) {
+      dat <- read.csv(
+        path,
+        na.strings = c("", "NA", "N/A", "na"),
+        stringsAsFactors = FALSE,
+        check.names = FALSE
+      )
+      dat$scientific <- normalise_trait_species(dat$Species)
+      dat$record_source <- "Amphibian traits database (10.1111/geb.13656)"
+      dat$value_source <- "measurements compiled from publications"
+      dat
+    })
+  )
+
+  list(ecological = ecological, morphology = morphology)
+}
+
+run_herp_trait_suite <- function(
+    taxon,
+    island_species,
+    trait_data,
+    trait_columns,
+    trait_types,
+    output_dir,
+    output_prefix
+) {
+  if (!all(c("scientific", "FID") %in% names(island_species))) {
+    stop("island_species must contain scientific and FID columns.")
+  }
+  if (!all(trait_columns %in% names(trait_data))) {
+    stop("Missing trait columns for ", taxon, ": ",
+         paste(setdiff(trait_columns, names(trait_data)), collapse = ", "))
+  }
+  if (length(trait_columns) != length(trait_types)) {
+    stop("trait_columns and trait_types must have equal lengths.")
+  }
+
+  island_species <- unique(island_species[, c("FID", "scientific")])
+  matched <- merge(island_species, trait_data, by = "scientific", all.x = FALSE)
+  unmatched <- setdiff(island_species$scientific, trait_data$scientific)
+  write.csv(
+    data.frame(scientific = unmatched),
+    file.path(output_dir, paste0(output_prefix, "_unmatched_species.csv")),
+    row.names = FALSE
+  )
+
+  species_traits <- unique(matched[, c("scientific", trait_columns)])
+  complete <- complete.cases(species_traits[, trait_columns, drop = FALSE])
+  coverage <- data.frame(
+    taxon = taxon,
+    trait = trait_columns,
+    trait_type = trait_types,
+    n_island_species = length(unique(island_species$scientific)),
+    n_matched = length(unique(matched$scientific)),
+    n_complete = sum(complete),
+    coverage_complete = sum(complete) / length(unique(island_species$scientific)),
+    stringsAsFactors = FALSE
+  )
+  write.csv(
+    coverage,
+    file.path(output_dir, paste0(output_prefix, "_coverage.csv")),
+    row.names = FALSE
+  )
+
+  species_traits <- species_traits[complete, , drop = FALSE]
+  if (nrow(species_traits) < 3) {
+    warning("Fewer than three complete species are available for ",
+            output_prefix, "; suite skipped.")
+    return(NULL)
+  }
+
+  for (i in seq_along(trait_columns)) {
+    if (trait_types[i] == "N") {
+      species_traits[[trait_columns[i]]] <- as.factor(species_traits[[trait_columns[i]]])
+    } else {
+      species_traits[[trait_columns[i]]] <- as.numeric(species_traits[[trait_columns[i]]])
+    }
+  }
+  row.names(species_traits) <- species_traits$scientific
+  species_traits$scientific <- NULL
+
+  trait_metadata <- data.frame(
+    trait_name = trait_columns,
+    trait_type = trait_types,
+    trait_weight = 1,
+    fuzzy_name = NA_character_,
+    stringsAsFactors = FALSE
+  )
+  trait_metadata$fuzzy_name[trait_metadata$trait_type == "F"] <- "functional_state"
+  trait_metadata <- trait_metadata[match(names(species_traits), trait_metadata$trait_name), ]
+
+  presence <- table(island_species$FID, island_species$scientific)
+  presence <- presence[, intersect(colnames(presence), row.names(species_traits)), drop = FALSE]
+  presence <- matrix(
+    as.numeric(presence),
+    nrow = nrow(presence),
+    dimnames = dimnames(presence)
+  )
+  presence <- presence[, row.names(species_traits), drop = FALSE]
+  presence <- presence[rowSums(presence) > 0, , drop = FALSE]
+  row.names(presence) <- paste0("traits_", row.names(presence))
+  if (nrow(presence) < 2) {
+    warning("Fewer than two islands contain complete ", output_prefix,
+            " species; suite skipped.")
+    return(NULL)
+  }
+
+  distance_trait_metadata <- trait_metadata
+  distance_trait_metadata$trait_type[
+    distance_trait_metadata$trait_type == "F"
+  ] <- "Q"
+  distance <- mFD::funct.dist(
+    sp_tr = species_traits,
+    tr_cat = distance_trait_metadata,
+    metric = "gower",
+    scale_euclid = "scale_center",
+    ordinal_var = "classic",
+    weight_type = "equal",
+    stop_if_NA = TRUE
+  )
+  quality <- quality.fspaces(
+    sp_dist = distance,
+    fdendro = "average",
+    maxdim_pcoa = min(10, nrow(species_traits) - 1),
+    deviation_weighting = c("absolute", "squared"),
+    fdist_scaling = c(TRUE, FALSE)
+  )
+  coordinates <- quality$details_fspaces$sp_pc_coord
+  n_axes <- min(3, ncol(coordinates), min(rowSums(presence)) - 1)
+  if (n_axes < 2) {
+    warning("At least three species per island are required for ",
+            output_prefix, "; suite skipped.")
+    return(NULL)
+  }
+  presence <- presence[rowSums(presence) > n_axes, , drop = FALSE]
+  axes <- paste0("PC", seq_len(n_axes))
+  if (length(axes) < 2) {
+    stop("At least two PCoA axes are required for ", output_prefix, ".")
+  }
+
+  fd <- alpha.fd.multidim(
+    sp_faxes_coord = coordinates[, axes, drop = FALSE],
+    asb_sp_w = presence
+  )
+  indices <- fd$functional_diversity_indices
+  indices$FID <- as.integer(sub("^traits_", "", row.names(indices)))
+  indices <- merge(indices, ausisldatcorr, by = "FID", all.x = TRUE)
+  indices$larea <- log10(indices$area_2 / 1e6)
+  indices$ldistance <- log10(indices$distance / 1000)
+
+  write.csv(
+    species_traits,
+    file.path(output_dir, paste0(output_prefix, "_species_traits.csv"))
+  )
+  write.csv(
+    as.data.frame(presence),
+    file.path(output_dir, paste0(output_prefix, "_island_presence.csv"))
+  )
+  write.csv(
+    indices,
+    file.path(output_dir, paste0(output_prefix, "_trait_indices.csv")),
+    row.names = FALSE
+  )
+
+  model_data <- indices[is.finite(indices$fric) & indices$fric > 0, ]
+  if (nrow(model_data) >= 3) {
+    fric_fit <- lm(log10(fric) ~ larea + ldistance, data = model_data)
+    coefficient_names <- names(coef(fric_fit))
+    p_values <- rep(NA_real_, length(coefficient_names))
+    p_table <- summary(fric_fit)$coefficients
+    p_values[match(rownames(p_table), coefficient_names)] <- p_table[, 4]
+    write.csv(
+      data.frame(
+        taxon = rep(taxon, length(coef(fric_fit))),
+        suite = rep(output_prefix, length(coef(fric_fit))),
+        metric = rep("functional richness", length(coef(fric_fit))),
+        term = coefficient_names,
+        estimate = coef(fric_fit),
+        p_value = p_values,
+        n = rep(nrow(model_data), length(coef(fric_fit)))
+      ),
+      file.path(output_dir, paste0(output_prefix, "_models.csv")),
+      row.names = FALSE
+    )
+  }
+
+  list(
+    species_traits = species_traits,
+    presence = presence,
+    distance = distance,
+    quality = quality,
+    indices = indices,
+    coverage = coverage
+  )
+}
+
+functional_richness_from_coords <- function(species, sp_coords, axes) {
+  species <- intersect(species, row.names(sp_coords))
+  if (length(species) <= length(axes)) {
+    return(NA_real_)
+  }
+  coords <- sp_coords[species, axes, drop = FALSE]
+  if (qr(as.matrix(coords))$rank < length(axes)) {
+    return(NA_real_)
+  }
+  hull <- geometry::convhulln(as.matrix(coords), options = "FA")
+  as.numeric(hull$vol)
+}
+
+richness_constrained_fd_null <- function(
+    sp_coords,
+    presence,
+    observed_indices,
+    taxon,
+    output_dir,
+    output_prefix,
+    n_iter = 999,
+    seed = 20261215
+) {
+  axes <- paste0("PC", seq_len(min(3, ncol(sp_coords))))
+  if (length(axes) < 2) {
+    stop("At least two trait axes are required for the FRic null model.")
+  }
+  pool <- intersect(colnames(presence), row.names(sp_coords))
+  if (length(pool) <= length(axes)) {
+    stop("The regional trait pool is too small for the FRic null model.")
+  }
+
+  row.names(presence) <- sub("^traits_", "", row.names(presence))
+  observed_indices <- observed_indices[observed_indices$FID %in%
+                                         row.names(presence), , drop = FALSE]
+  if (nrow(observed_indices) == 0) {
+    stop("No observed trait indices match the presence matrix for ", taxon, ".")
+  }
+
+  set.seed(seed)
+  null_results <- lapply(seq_len(nrow(observed_indices)), function(i) {
+    fid <- as.character(observed_indices$FID[i])
+    species <- pool[presence[fid, pool] > 0]
+    richness <- length(species)
+    if (richness <= length(axes)) {
+      return(data.frame(
+        FID = observed_indices$FID[i],
+        sp_richn = richness,
+        fric_observed_hull = NA_real_,
+        fric_null_mean = NA_real_,
+        fric_null_sd = NA_real_,
+        fric_null_lower = NA_real_,
+        fric_null_upper = NA_real_,
+        fric_ses = NA_real_,
+        p_lower = NA_real_,
+        p_upper = NA_real_,
+        n_null = 0
+      ))
+    }
+
+    observed_fric <- functional_richness_from_coords(species, sp_coords, axes)
+    null_fric <- replicate(
+      n_iter,
+      functional_richness_from_coords(
+        sample(pool, size = richness, replace = FALSE),
+        sp_coords,
+        axes
+      )
+    )
+    null_fric <- null_fric[is.finite(null_fric)]
+    if (length(null_fric) == 0) {
+      stop("All null FRic draws failed for ", taxon, " island FID ", fid, ".")
+    }
+
+    data.frame(
+      FID = observed_indices$FID[i],
+      sp_richn = richness,
+      fric_observed_hull = observed_fric,
+      fric_null_mean = mean(null_fric),
+      fric_null_sd = sd(null_fric),
+      fric_null_lower = unname(quantile(null_fric, 0.025)),
+      fric_null_upper = unname(quantile(null_fric, 0.975)),
+      fric_ses = (observed_fric - mean(null_fric)) / sd(null_fric),
+      p_lower = mean(null_fric <= observed_fric),
+      p_upper = mean(null_fric >= observed_fric),
+      n_null = length(null_fric)
+    )
+  })
+  null_results <- do.call(rbind, null_results)
+  null_results$taxon <- taxon
+  null_results$pool_species_n <- length(pool)
+  null_results <- merge(
+    null_results,
+    observed_indices[, c("FID", "fric")],
+    by = "FID",
+    all.x = TRUE,
+    suffixes = c("", "_mFD")
+  )
+  null_results$larea <- log10(
+    ausisldatcorr$area_2[match(null_results$FID, ausisldatcorr$FID)] / 1e6
+  )
+  null_results$ldistance <- log10(
+    ausisldatcorr$distance[match(null_results$FID, ausisldatcorr$FID)] / 1000
+  )
+  null_results$fric_excess <- null_results$fric_observed_hull -
+    null_results$fric_null_mean
+
+  write.csv(
+    null_results,
+    file.path(output_dir, paste0(output_prefix, "_richness_constrained_null.csv")),
+    row.names = FALSE
+  )
+
+  model_data <- null_results[is.finite(null_results$fric_ses), ]
+  if (nrow(model_data) >= 3) {
+    model <- lm(fric_ses ~ larea + ldistance, data = model_data)
+    coefficient_table <- coef(summary(model))
+    write.csv(
+      data.frame(
+        taxon = taxon,
+        term = row.names(coefficient_table),
+        estimate = coefficient_table[, 1],
+        p_value = coefficient_table[, 4],
+        n = nrow(model_data)
+      ),
+      file.path(output_dir, paste0(output_prefix, "_richness_constrained_model.csv")),
+      row.names = FALSE
+    )
+  }
+  null_results
+}
+
+survey_completeness_sensitivity <- function(
+    island_frame,
+    occurrence_species,
+    richness_column,
+    taxon,
+    confirmed_zero_fids,
+    output_dir
+) {
+  counts <- as.data.frame(table(unique(occurrence_species)$FID))
+  names(counts) <- c("FID", "recorded_richness")
+  counts$FID <- as.character(counts$FID)
+  island_data <- island_frame[, c("FID", "area_2", "distance")]
+  island_data$FID <- as.character(island_data$FID)
+  island_data <- merge(island_data, counts, by = "FID", all.x = TRUE)
+  island_data$recorded_richness <- ifelse(
+    is.na(island_data$recorded_richness),
+    0,
+    island_data$recorded_richness
+  )
+  island_data$richness_column <- richness_column
+  island_data$taxon <- taxon
+  island_data$status <- ifelse(
+    island_data$recorded_richness > 0,
+    "recorded_presence",
+    ifelse(
+      island_data$FID %in% as.character(confirmed_zero_fids),
+      "confirmed_zero",
+      "unknown_no_records"
+    )
+  )
+  island_data$richness_all_zero <- island_data$recorded_richness
+  island_data$richness_confirmed_only <- ifelse(
+    island_data$status == "unknown_no_records",
+    NA,
+    island_data$recorded_richness
+  )
+
+  write.csv(
+    island_data,
+    file.path(output_dir, paste0("AUS_", taxon, "_survey_sensitivity.csv")),
+    row.names = FALSE
+  )
+
+  scenarios <- list(
+    recorded_presence = island_data$status == "recorded_presence",
+    confirmed_zero_included = island_data$status != "unknown_no_records",
+    all_no_records_as_zero = rep(TRUE, nrow(island_data))
+  )
+  model_data <- do.call(
+    rbind,
+    lapply(names(scenarios), function(scenario) {
+      keep <- scenarios[[scenario]]
+        dat <- island_data[keep, , drop = FALSE]
+        if (nrow(dat) < 3) {
+          return(NULL)
+        }
+        fit <- lm(
+          log10(recorded_richness + 1) ~
+            log10(area_2 / 1e6) + log10(distance / 1000),
+          data = dat
+        )
+        coefficient_table <- coef(summary(fit))
+        data.frame(
+          taxon = taxon,
+          scenario = scenario,
+          term = row.names(coefficient_table),
+          estimate = coefficient_table[, 1],
+          p_value = coefficient_table[, 4],
+          n = nrow(dat)
+        )
+    })
+  )
+  if (!is.null(model_data)) {
+    write.csv(
+      model_data,
+      file.path(output_dir, paste0("AUS_", taxon, "_survey_models.csv")),
+      row.names = FALSE
+    )
+  }
+  island_data
 }
 
 
@@ -2637,7 +3095,7 @@ dim(ausisles.amphala.spp.unique.tab)
 ## merge with island data
 mamausisl <- merge(ausisldatcorr, ausisles.mamala.spp.unique.tab, by="FID", all.x=TRUE)
 head(mamausisl)
-mamausisl$mamSR <- ifelse(is.na(mamausisl$mamSR), 0, mamausisl$mamSR) # replace NAs with 0
+mamausisl$mamSR <- ifelse(is.na(mamausisl$mamSR), 0, mamausisl$mamSR) # bookkeeping zero; absence is assessed separately below
 mamausislnoZero <- mamausisl[mamausisl$mamSR > 0,] # remove islands with no species
 dim(mamausislnoZero)
 mamausisl3spp <- mamausisl[mamausisl$mamSR > 2,] # remove islands with < 3 species
@@ -2649,7 +3107,7 @@ sd(mamausislnoZero$area_2/1e6, na.rm=T)/sqrt(dim(mamausislnoZero)[1])
 
 avausisl <- merge(ausisldatcorr, ausisles.avala.spp.unique.tab, by="FID", all.x=TRUE)
 head(avausisl)
-avausisl$avSR <- ifelse(is.na(avausisl$avSR), 0, avausisl$avSR) # replace NAs with 0
+avausisl$avSR <- ifelse(is.na(avausisl$avSR), 0, avausisl$avSR) # bookkeeping zero; absence is assessed separately below
 avausislnoZero <- avausisl[avausisl$avSR > 0,] # remove islands with no species
 dim(avausislnoZero)
 avausisl3spp <- avausisl[avausisl$avSR > 2,] # remove islands with < 3 species
@@ -2661,7 +3119,7 @@ sd(avausislnoZero$area_2/1e6, na.rm=T)/sqrt(dim(avausislnoZero)[1])
 
 reptausisl <- merge(ausisldatcorr, ausisles.reptala.spp.unique.tab, by="FID", all.x=TRUE)
 head(reptausisl)
-reptausisl$reptSR <- ifelse(is.na(reptausisl$reptSR), 0, reptausisl$reptSR) # replace NAs with 0
+reptausisl$reptSR <- ifelse(is.na(reptausisl$reptSR), 0, reptausisl$reptSR) # bookkeeping zero; absence is assessed separately below
 reptausislnoZero <- reptausisl[reptausisl$reptSR > 0,] # remove islands with no species
 dim(reptausislnoZero)
 reptausisl3spp <- reptausisl[reptausisl$reptSR > 2,] # remove islands with < 3 species
@@ -2675,7 +3133,7 @@ median(reptausislnoZero$distance/1000, na.rm=T)
 
 amphausisl <- merge(ausisldatcorr, ausisles.amphala.spp.unique.tab, by="FID", all.x=TRUE)
 head(amphausisl)
-amphausisl$amphSR <- ifelse(is.na(amphausisl$amphSR), 0, amphausisl$amphSR) # replace NAs with 0
+amphausisl$amphSR <- ifelse(is.na(amphausisl$amphSR), 0, amphausisl$amphSR) # bookkeeping zero; absence is assessed separately below
 amphausislnoZero <- amphausisl[amphausisl$amphSR > 0,] # remove islands with no species
 dim(amphausislnoZero)
 amphausisl3spp <- amphausisl[amphausisl$amphSR > 2,] # remove islands with < 3 species
@@ -2684,6 +3142,60 @@ dim(amphausisl3spp)
 median(amphausislnoZero$area_2/1e6, na.rm=T)
 mad(amphausislnoZero$area_2/1e6, na.rm=T, constant=0.5)
 sd(amphausislnoZero$area_2/1e6, na.rm=T)/sqrt(dim(amphausislnoZero)[1])
+
+## Survey-completeness sensitivity
+## No-record islands are not confirmed absences unless their FIDs are supplied
+## in a separate evidence-based file.
+confirmed_zero_file <- Sys.getenv("AUS_CONFIRMED_ZERO_FID_FILE", unset = "")
+confirmed_zero_fids <- integer(0)
+if (nzchar(confirmed_zero_file)) {
+  if (!file.exists(confirmed_zero_file)) {
+    stop("Confirmed-zero FID file not found: ", confirmed_zero_file)
+  }
+  confirmed_zero_data <- read.csv(
+    confirmed_zero_file,
+    stringsAsFactors = FALSE
+  )
+  if (!"FID" %in% names(confirmed_zero_data)) {
+    stop("Confirmed-zero FID file must contain an FID column: ",
+         confirmed_zero_file)
+  }
+  confirmed_zero_fids <- confirmed_zero_data$FID
+}
+
+sensitivity_output_dir <- getwd()
+mammal_survey_sensitivity <- survey_completeness_sensitivity(
+  island_frame = ausisldatcorr,
+  occurrence_species = ausisles.mamala.spp.unique,
+  richness_column = "mamSR",
+  taxon = "mammals",
+  confirmed_zero_fids = confirmed_zero_fids,
+  output_dir = sensitivity_output_dir
+)
+bird_survey_sensitivity <- survey_completeness_sensitivity(
+  island_frame = ausisldatcorr,
+  occurrence_species = ausisles.avala.spp.unique,
+  richness_column = "avSR",
+  taxon = "birds",
+  confirmed_zero_fids = confirmed_zero_fids,
+  output_dir = sensitivity_output_dir
+)
+reptile_survey_sensitivity <- survey_completeness_sensitivity(
+  island_frame = ausisldatcorr,
+  occurrence_species = ausisles.reptala.spp.unique,
+  richness_column = "reptSR",
+  taxon = "reptiles",
+  confirmed_zero_fids = confirmed_zero_fids,
+  output_dir = sensitivity_output_dir
+)
+amphibian_survey_sensitivity <- survey_completeness_sensitivity(
+  island_frame = ausisldatcorr,
+  occurrence_species = ausisles.amphala.spp.unique,
+  richness_column = "amphSR",
+  taxon = "amphibians",
+  confirmed_zero_fids = confirmed_zero_fids,
+  output_dir = sensitivity_output_dir
+)
 
 
 ## plot species richness by area and distance with ggplot2
@@ -3583,8 +4095,10 @@ write.csv(vert.z.dat, "vertZdat.csv", row.names=FALSE)
 ## mammals
 
 # import trait data
-setwd("~/Documents/Papers/Biogeography/Aus Isl traits/data/SahulTraits")
-mamtraits <- read.csv("SahulTraitsMam.csv", header=TRUE)
+mamtraits <- read.csv(
+  file.path(repo_start_dir, "data", "traits", "SahulTraitsMAM.csv"),
+  header = TRUE
+)
 head(mamtraits)
 
 # create concatenated 'scientificName' column to match ALA data
@@ -4211,7 +4725,15 @@ plot(log10(mamTraitSRout$area_2.x/1e6), mamTraitSRout$lfric.sc, xlab="island are
      ylab="scaled logit functional richness", cex=0.8, col="lightblue")
 abline(FRIClinfit.sc, col="blue", lwd=2, lty=2)
 
-
+mammal_fd_richness_null <- richness_constrained_fd_null(
+  sp_coords = sp_coords,
+  presence = island_pres_mat,
+  observed_indices = ausisles.mamala.traitIndices,
+  taxon = "mammals",
+  output_dir = getwd(),
+  output_prefix = "AUS_mammal",
+  n_iter = 999
+)
 
 
 #############################
@@ -4220,12 +4742,19 @@ abline(FRIClinfit.sc, col="blue", lwd=2, lty=2)
 #############################
 #############################
 
-setwd("~/Documents/Papers/Biogeography/Aus Isl traits/data/bird traits/")
-
 # read in 3 versions (different taxonomy used in each)
-bl <- read_excel ("TraitData/AVONET1_Birdlife.xlsx", sheet = "AVONET1_BirdLife")
-eb <- read_excel ("TraitData/AVONET2_eBird.xlsx", sheet = "AVONET2_eBird")
-bt <- read_excel ("TraitData/AVONET3_BirdTree.xlsx", sheet = "AVONET3_BirdTree")
+bl <- read_excel(
+  file.path(repo_start_dir, "data", "traits", "AVONET1_Birdlife.xlsx"),
+  sheet = "AVONET1_BirdLife"
+)
+eb <- read_excel(
+  file.path(repo_start_dir, "data", "traits", "AVONET2_eBird.xlsx"),
+  sheet = "AVONET2_eBird"
+)
+bt <- read_excel(
+  file.path(repo_start_dir, "data", "traits", "AVONET3_BirdTree.xlsx"),
+  sheet = "AVONET3_BirdTree"
+)
 
 # missing data appears to have been imputed
 dim(bl)
@@ -4860,6 +5389,219 @@ summary(FRIClinfit.sc)
 plot(log10(avTraitSRout$area_2.x/1e6), avTraitSRout$lfric.sc, xlab="island area (km2)",
      ylab="scaled logit functional richness", pch=19, cex=0.8, col="pink")
 abline(FRIClinfit.sc, col="red", lwd=2, lty=2)
+
+bird_fd_richness_null <- richness_constrained_fd_null(
+  sp_coords = sp_coords,
+  presence = island_pres_mat,
+  observed_indices = ausisles.avala.traitIndices,
+  taxon = "birds",
+  output_dir = getwd(),
+  output_prefix = "AUS_bird",
+  n_iter = 999
+)
+
+########################################
+## reptile and amphibian trait analyses ##
+########################################
+
+## Trait values are kept separate from occurrence data and are not imputed.
+## ReptTraits and AmphiBIO are secondary compilations; the amphibian
+## morphology files retain measurements compiled from their cited literature.
+trait_output_dir <- Sys.getenv(
+  "AUS_ISL_TRAIT_OUTPUT_DIR",
+  unset = file.path(repo_start_dir, "out")
+)
+dir.create(trait_output_dir, recursive = TRUE, showWarnings = FALSE)
+
+reptile_trait_path <- file.path(repo_start_dir, "data", "traits", "ReptTraits_v1-2.xlsx")
+reptile_source <- read_reptile_trait_source(reptile_trait_path)
+
+reptile_length_columns <- c(
+  "Maximum length (\"SVL\", mm)/straight carapace length for turtles (\"SCL\", mm)",
+  "Maximum female length (\"SVL\", mm)/straight carapace length for turtles (\"SCL\", mm)",
+  "Maximum male length (\"SVL\", mm)/straight carapace length for turtles (\"SCL\", mm)"
+)
+reptile_source$body_length_mm <- apply(
+  reptile_source[, reptile_length_columns, drop = FALSE],
+  1,
+  function(x) {
+    x <- as.numeric(x)
+    if (all(is.na(x))) NA_real_ else max(x, na.rm = TRUE)
+  }
+)
+reptile_traits <- reptile_source |>
+  dplyr::transmute(
+    scientific,
+    log_body_mass = log(as.numeric(`Maximum body mass (g)`)),
+    log_body_length = log(body_length_mm),
+    diet = as.character(Diet),
+    microhabitat = as.character(Microhabitat),
+    habitat = as.character(`Habitat type`),
+    activity_period = as.character(`Active time`),
+    foraging_mode = as.character(`Foraging mode`),
+    reproductive_mode = as.character(`Reproductive mode`),
+    log_clutch_size = log(as.numeric(
+      `Mean number of offspring per litter or number of eggs per clutch`
+    )),
+    record_source,
+    value_source
+  ) |>
+  dplyr::distinct(scientific, .keep_all = TRUE)
+
+reptile_island_species <- unique(ausisles.reptala.spp[, c("FID", "scientific")])
+reptile_core <- run_herp_trait_suite(
+  taxon = "reptiles",
+  island_species = reptile_island_species,
+  trait_data = reptile_traits,
+  trait_columns = c("log_body_mass", "log_body_length",
+                    "reproductive_mode", "log_clutch_size"),
+  trait_types = c("Q", "Q", "N", "Q"),
+  output_dir = trait_output_dir,
+  output_prefix = "AUS_reptile_traits_core"
+)
+reptile_ecology <- run_herp_trait_suite(
+  taxon = "reptiles",
+  island_species = reptile_island_species,
+  trait_data = reptile_traits,
+  trait_columns = c("diet", "microhabitat", "habitat",
+                    "activity_period", "foraging_mode"),
+  trait_types = c("N", "N", "N", "N", "N"),
+  output_dir = trait_output_dir,
+  output_prefix = "AUS_reptile_traits_ecology"
+)
+
+amphibian_trait_dir <- file.path(
+  repo_start_dir, "data", "traits", "amphibians"
+)
+amphibian_sources <- read_amphibian_trait_sources(amphibian_trait_dir)
+
+amphibian_ecology <- amphibian_sources$ecological |>
+  dplyr::transmute(
+    scientific,
+    log_body_mass = log(as.numeric(Body_mass_g)),
+    log_body_size = log(as.numeric(Body_size_mm)),
+    habitat_fossorial = as.numeric(Fos),
+    habitat_terrestrial = as.numeric(Ter),
+    habitat_aquatic = as.numeric(Aqu),
+    habitat_arboreal = as.numeric(Arb),
+    diet_arthropods = as.numeric(Arthro),
+    diet_vertebrates = as.numeric(Vert),
+    activity_diurnal = as.numeric(Diu),
+    activity_nocturnal = as.numeric(Noc),
+    activity_crepuscular = as.numeric(Crepu),
+    reproductive_direct = as.numeric(Dir),
+    reproductive_larval = as.numeric(Lar),
+    reproductive_viviparous = as.numeric(Viv),
+    record_source,
+    value_source
+  ) |>
+  dplyr::distinct(scientific, .keep_all = TRUE)
+
+amphibian_morphology <- amphibian_sources$morphology |>
+  dplyr::group_by(scientific) |>
+  dplyr::summarise(
+    svl_mm = median(as.numeric(SVL), na.rm = TRUE),
+    hindlimb_mm = median(as.numeric(HLL), na.rm = TRUE),
+    forelimb_mm = median(as.numeric(FLL), na.rm = TRUE),
+    .groups = "drop"
+  ) |>
+  dplyr::mutate(
+    svl_mm = ifelse(is.infinite(svl_mm), NA, svl_mm),
+    hindlimb_mm = ifelse(is.infinite(hindlimb_mm), NA, hindlimb_mm),
+    forelimb_mm = ifelse(is.infinite(forelimb_mm), NA, forelimb_mm),
+    log_svl = log(svl_mm),
+    hindlimb_relative = log(hindlimb_mm / svl_mm),
+    forelimb_relative = log(forelimb_mm / svl_mm),
+    record_source = "Amphibian traits database (10.1111/geb.13656)",
+    value_source = "measurements compiled from publications"
+  )
+
+amphibian_traits <- merge(
+  amphibian_ecology,
+  amphibian_morphology,
+  by = "scientific",
+  all = TRUE
+)
+amphibian_island_species <- unique(ausisles.amphala.spp[, c("FID", "scientific")])
+
+write.csv(
+  data.frame(
+    taxon = c("reptiles", "amphibians", "amphibians"),
+    source = c(
+      "ReptTraits v1-2 (10.1038/s41597-024-03079-5)",
+      "AmphiBIO v1 (10.1038/sdata.2017.123)",
+      "Amphibian traits database (10.1111/geb.13656)"
+    ),
+    value_source = c(
+      "secondary compilation",
+      "secondary compilation",
+      "measurements compiled from publications"
+    ),
+    stringsAsFactors = FALSE
+  ),
+  file.path(trait_output_dir, "AUS_herp_trait_provenance.csv"),
+  row.names = FALSE
+)
+
+amphibian_core <- run_herp_trait_suite(
+  taxon = "amphibians",
+  island_species = amphibian_island_species,
+  trait_data = amphibian_traits,
+  trait_columns = c("log_body_size", "log_body_mass",
+                    "reproductive_direct", "reproductive_larval",
+                    "reproductive_viviparous"),
+  trait_types = c("Q", "Q", "F", "F", "F"),
+  output_dir = trait_output_dir,
+  output_prefix = "AUS_amphibian_traits_core"
+)
+amphibian_ecology_suite <- run_herp_trait_suite(
+  taxon = "amphibians",
+  island_species = amphibian_island_species,
+  trait_data = amphibian_traits,
+  trait_columns = c("habitat_fossorial", "habitat_terrestrial",
+                    "habitat_aquatic", "habitat_arboreal",
+                    "diet_arthropods", "diet_vertebrates",
+                    "activity_diurnal", "activity_nocturnal",
+                    "activity_crepuscular"),
+  trait_types = rep("F", 9),
+  output_dir = trait_output_dir,
+  output_prefix = "AUS_amphibian_traits_ecology"
+)
+
+## Direct measurement candidates are analysed separately because coverage
+## differs strongly among orders and the morphology table is measurement-based.
+amphibian_morphology_suite <- run_herp_trait_suite(
+  taxon = "amphibians",
+  island_species = amphibian_island_species,
+  trait_data = amphibian_traits,
+  trait_columns = c("log_svl", "hindlimb_relative", "forelimb_relative"),
+  trait_types = c("Q", "Q", "Q"),
+  output_dir = trait_output_dir,
+  output_prefix = "AUS_amphibian_traits_morphology"
+)
+
+if (!is.null(reptile_core)) {
+  reptile_fd_richness_null <- richness_constrained_fd_null(
+    sp_coords = reptile_core$quality$details_fspaces$sp_pc_coord,
+    presence = reptile_core$presence,
+    observed_indices = reptile_core$indices,
+    taxon = "reptiles",
+    output_dir = trait_output_dir,
+    output_prefix = "AUS_reptile_core",
+    n_iter = 999
+  )
+}
+if (!is.null(amphibian_core)) {
+  amphibian_fd_richness_null <- richness_constrained_fd_null(
+    sp_coords = amphibian_core$quality$details_fspaces$sp_pc_coord,
+    presence = amphibian_core$presence,
+    observed_indices = amphibian_core$indices,
+    taxon = "amphibians",
+    output_dir = trait_output_dir,
+    output_prefix = "AUS_amphibian_core",
+    n_iter = 999
+  )
+}
 
 
 ## save workspace
