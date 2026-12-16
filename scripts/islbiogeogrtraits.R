@@ -6041,9 +6041,9 @@ av.Jacc.dist.plot <- ggplot(av.Jacc.melt, aes(x=distkm, y=logit(jacc))) +
 av.Jacc.dist.plot
 
 av.Jacc.melt$ljacc <- logit(av.Jacc.melt$jacc)
-av.Jacc.melt.noNA <- na.omit(av.Jacc.melt) # remove NAs)
+av.Jacc.melt.noNA <- na.omit(av.Jacc.melt) # remove NAs
 
-av.Jacc.melt.noNA <- na.omit(av.Jacc.melt) # remove NAs)
+av.Jacc.melt.noNA <- na.omit(av.Jacc.melt) # remove NAs
 summary(av.Jacc.melt.noNA)
 
 # remove infinite values
@@ -6916,7 +6916,11 @@ melt_correlation_matrix <- function(corr_matrix,
   return(melted)
 }
 
-distance_df_melt <- melt_correlation_matrix(distance_df, include_diagonal=FALSE, upper_only=TRUE)
+distance_df_melt <- melt_correlation_matrix(
+  distance_matrix,
+  include_diagonal = FALSE,
+  upper_only = TRUE
+)
 head(distance_df_melt)
 head(mam.Jacc.melt)
 str(mam.Jacc.melt)
@@ -7029,7 +7033,7 @@ names(distance_cut)[names(distance_cut)==c("Row","Column","Distance")] <- c("Pla
 distance_cut <- half_cut(distance_cut)
 names(distance_cut)[names(distance_cut)==c("Place1","Place2","Distance")] <- c("Row","Column","Distance")
 
-# Add the volumes of different communities to the overlap data
+# add volumes of different communities to the overlap data
 jdf <- merge(overL, vols, by.x = "Place1", by.y = "FID", all.x=T)
 names(jdf)[names(jdf)=="vol"] <- "vol_Place1"
 
