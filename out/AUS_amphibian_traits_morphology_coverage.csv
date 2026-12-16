@@ -1,0 +1,4 @@
+"taxon","trait","trait_type","n_island_species","n_matched","n_complete","coverage_complete"
+"amphibians","log_svl","Q",95,84,0,0
+"amphibians","hindlimb_relative","Q",95,84,0,0
+"amphibians","forelimb_relative","Q",95,84,0,0

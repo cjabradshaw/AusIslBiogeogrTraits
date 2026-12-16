@@ -64,7 +64,7 @@ Due to file-size constraints in Github, we do not provide the *.rds (serialised 
 - <em>amphibians/AmphiBIO_v1/AmphiBIO_v1.csv</em>: AmphiBIO amphibian ecological traits (<a href="https://doi.org/10.1038/sdata.2017.123">doi:10.1038/sdata.2017.123</a>)
 - <em>amphibians/amphibian traits database /</em>: amphibian morphological measurements from the amphibian traits database (<a href="https://doi.org/10.1111/geb.13656">doi:10.1111/geb.13656</a>)
 
-The script writes trait-suite coverage, unmatched species, functional-diversity indices, and a provenance table to the configured output directory. Trait suites use complete-case species only; missing values are not silently imputed.
+The script writes trait-suite coverage, unmatched species, functional-diversity indices, and a provenance table to the configured output directory. Trait suites use complete-case species only; missing values are not silently imputed. The amphibian core suite prioritises adult body size and reproductive mode; body mass is retained in the source data but excluded from this core suite because its coverage is substantially lower. Because amphibian islands are species-poor, this core suite accepts two-species islands and calculates one-dimensional FRic as the PCoA1 trait-space range, together with FDis and FNND.
 
 Islands without occurrence records are not treated as confirmed absences by default. To provide evidence-based confirmed-zero islands, set `AUS_CONFIRMED_ZERO_FID_FILE` to a CSV containing an `FID` column before running the ordered analysis. The script also writes richness-constrained functional-richness null-model outputs for each successfully fitted trait suite; these use the observed island richness as the fixed sample size and do not impute missing traits.
 

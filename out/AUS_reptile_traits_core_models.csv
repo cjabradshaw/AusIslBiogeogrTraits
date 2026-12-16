@@ -1,0 +1,4 @@
+"taxon","suite","metric","term","estimate","p_value","n"
+"reptiles","AUS_reptile_traits_core","functional richness","(Intercept)",-2.067697755141,1.90135394839576e-68,293
+"reptiles","AUS_reptile_traits_core","functional richness","larea",0.388671577785171,2.16101455942916e-11,293
+"reptiles","AUS_reptile_traits_core","functional richness","ldistance",-0.0172092480736695,0.791522149624948,293

@@ -1,0 +1,4 @@
+"taxon","source","value_source"
+"reptiles","ReptTraits v1-2 (10.1038/s41597-024-03079-5)","secondary compilation"
+"amphibians","AmphiBIO v1 (10.1038/sdata.2017.123)","secondary compilation"
+"amphibians","Amphibian traits database (10.1111/geb.13656)","measurements compiled from publications"

@@ -1,0 +1,10 @@
+"taxon","trait","trait_type","n_island_species","n_matched","n_complete","coverage_complete"
+"amphibians","habitat_fossorial","F",95,84,0,0
+"amphibians","habitat_terrestrial","F",95,84,0,0
+"amphibians","habitat_aquatic","F",95,84,0,0
+"amphibians","habitat_arboreal","F",95,84,0,0
+"amphibians","diet_arthropods","F",95,84,0,0
+"amphibians","diet_vertebrates","F",95,84,0,0
+"amphibians","activity_diurnal","F",95,84,0,0
+"amphibians","activity_nocturnal","F",95,84,0,0
+"amphibians","activity_crepuscular","F",95,84,0,0

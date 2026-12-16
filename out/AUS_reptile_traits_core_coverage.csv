@@ -1,0 +1,5 @@
+"taxon","trait","trait_type","n_island_species","n_matched","n_complete","coverage_complete"
+"reptiles","log_body_mass","Q",478,471,321,0.671548117154812
+"reptiles","log_body_length","Q",478,471,321,0.671548117154812
+"reptiles","reproductive_mode","N",478,471,321,0.671548117154812
+"reptiles","log_clutch_size","Q",478,471,321,0.671548117154812

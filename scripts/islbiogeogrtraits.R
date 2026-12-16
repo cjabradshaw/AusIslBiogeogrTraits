@@ -2,7 +2,7 @@
 ## Corey Bradshaw & John Llewelyn
 ## Global Ecology, Flinders University
 ## globalecologyflinders.com
-## July 2025 / updated August 2026
+## July 2025 / updated August 2026 / updated December 2026
 
 library(boot)
 library(colorBlindness)
@@ -155,7 +155,8 @@ run_herp_trait_suite <- function(
     trait_columns,
     trait_types,
     output_dir,
-    output_prefix
+    output_prefix,
+    min_species = 3
 ) {
   if (!all(c("scientific", "FID") %in% names(island_species))) {
     stop("island_species must contain scientific and FID columns.")
@@ -209,6 +210,30 @@ run_herp_trait_suite <- function(
       species_traits[[trait_columns[i]]] <- as.numeric(species_traits[[trait_columns[i]]])
     }
   }
+  variable_traits <- vapply(
+    species_traits[, trait_columns, drop = FALSE],
+    function(x) {
+      x <- x[!is.na(x)]
+      length(unique(x)) > 1
+    },
+    logical(1)
+  )
+  if (any(!variable_traits)) {
+    dropped_traits <- trait_columns[!variable_traits]
+    warning(
+      "Constant complete-case trait(s) omitted from ",
+      output_prefix, ": ", paste(dropped_traits, collapse = ", ")
+    )
+    trait_columns <- trait_columns[variable_traits]
+    trait_types <- trait_types[variable_traits]
+    species_traits <- species_traits[, c("scientific", trait_columns),
+                                     drop = FALSE]
+  }
+  if (length(trait_columns) == 0) {
+    warning("No variable complete-case traits are available for ",
+            output_prefix, "; suite skipped.")
+    return(NULL)
+  }
   row.names(species_traits) <- species_traits$scientific
   species_traits$scientific <- NULL
 
@@ -232,6 +257,15 @@ run_herp_trait_suite <- function(
   presence <- presence[, row.names(species_traits), drop = FALSE]
   presence <- presence[rowSums(presence) > 0, , drop = FALSE]
   row.names(presence) <- paste0("traits_", row.names(presence))
+  complete_richness <- data.frame(
+    FID = as.integer(sub("^traits_", "", row.names(presence))),
+    complete_species_n = rowSums(presence)
+  )
+  write.csv(
+    complete_richness,
+    file.path(output_dir, paste0(output_prefix, "_island_complete_richness.csv")),
+    row.names = FALSE
+  )
   if (nrow(presence) < 2) {
     warning("Fewer than two islands contain complete ", output_prefix,
             " species; suite skipped.")
@@ -259,23 +293,50 @@ run_herp_trait_suite <- function(
     fdist_scaling = c(TRUE, FALSE)
   )
   coordinates <- quality$details_fspaces$sp_pc_coord
-  n_axes <- min(3, ncol(coordinates), min(rowSums(presence)) - 1)
-  if (n_axes < 2) {
-    warning("At least three species per island are required for ",
-            output_prefix, "; suite skipped.")
+  maximum_island_richness <- max(rowSums(presence))
+  if (maximum_island_richness < min_species) {
+    warning(
+      "No island contains at least ", min_species,
+      " complete species for ",
+      output_prefix, " (maximum = ", maximum_island_richness,
+      "); suite skipped."
+    )
     return(NULL)
   }
-  presence <- presence[rowSums(presence) > n_axes, , drop = FALSE]
-  axes <- paste0("PC", seq_len(n_axes))
-  if (length(axes) < 2) {
-    stop("At least two PCoA axes are required for ", output_prefix, ".")
+  if (min_species == 2) {
+    presence <- presence[rowSums(presence) >= min_species, , drop = FALSE]
+    indices <- do.call(rbind, lapply(seq_len(nrow(presence)), function(i) {
+      species <- colnames(presence)[presence[i, ] > 0]
+      axis_values <- coordinates[species, "PC1"]
+      pairwise_distances <- abs(outer(axis_values, axis_values, "-"))
+      diag(pairwise_distances) <- Inf
+      data.frame(
+        FID = as.integer(sub("^traits_", "", row.names(presence)[i])),
+        sp_richn = length(species),
+        fric = diff(range(axis_values)),
+        fdis = mean(abs(axis_values - mean(axis_values))),
+        fnnd = mean(apply(pairwise_distances, 1, min))
+      )
+    }))
+    row.names(indices) <- paste0("traits_", indices$FID)
+  } else {
+    n_axes <- min(3, ncol(coordinates), maximum_island_richness - 1)
+    if (n_axes < 2) {
+      warning(
+        "No island contains enough complete species for ",
+        n_axes, "-axis FRic in ", output_prefix,
+        " (maximum = ", maximum_island_richness, "); suite skipped."
+      )
+      return(NULL)
+    }
+    presence <- presence[rowSums(presence) > n_axes, , drop = FALSE]
+    axes <- paste0("PC", seq_len(n_axes))
+    fd <- alpha.fd.multidim(
+      sp_faxes_coord = coordinates[, axes, drop = FALSE],
+      asb_sp_w       = presence
+    )
+    indices <- fd$functional_diversity_indices
   }
-
-  fd <- alpha.fd.multidim(
-    sp_faxes_coord = coordinates[, axes, drop = FALSE],
-    asb_sp_w = presence
-  )
-  indices <- fd$functional_diversity_indices
   indices$FID <- as.integer(sub("^traits_", "", row.names(indices)))
   indices <- merge(indices, ausisldatcorr, by = "FID", all.x = TRUE)
   indices$larea <- log10(indices$area_2 / 1e6)
@@ -333,6 +394,9 @@ functional_richness_from_coords <- function(species, sp_coords, axes) {
     return(NA_real_)
   }
   coords <- sp_coords[species, axes, drop = FALSE]
+  if (length(axes) == 1) {
+    return(diff(range(coords[, 1])))
+  }
   if (qr(as.matrix(coords))$rank < length(axes)) {
     return(NA_real_)
   }
@@ -348,11 +412,15 @@ richness_constrained_fd_null <- function(
     output_dir,
     output_prefix,
     n_iter = 999,
-    seed = 20261215
+    seed = 20261215,
+    axes = NULL
 ) {
-  axes <- paste0("PC", seq_len(min(3, ncol(sp_coords))))
-  if (length(axes) < 2) {
-    stop("At least two trait axes are required for the FRic null model.")
+  if (is.null(axes)) {
+    axes <- paste0("PC", seq_len(min(3, ncol(sp_coords))))
+  }
+  axes <- intersect(axes, colnames(sp_coords))
+  if (length(axes) < 1) {
+    stop("At least one trait axis is required for the FRic null model.")
   }
   pool <- intersect(colnames(presence), row.names(sp_coords))
   if (length(pool) <= length(axes)) {
@@ -511,24 +579,34 @@ survey_completeness_sensitivity <- function(
     rbind,
     lapply(names(scenarios), function(scenario) {
       keep <- scenarios[[scenario]]
-        dat <- island_data[keep, , drop = FALSE]
-        if (nrow(dat) < 3) {
-          return(NULL)
-        }
-        fit <- lm(
-          log10(recorded_richness + 1) ~
-            log10(area_2 / 1e6) + log10(distance / 1000),
-          data = dat
-        )
-        coefficient_table <- coef(summary(fit))
-        data.frame(
-          taxon = taxon,
-          scenario = scenario,
-          term = row.names(coefficient_table),
-          estimate = coefficient_table[, 1],
-          p_value = coefficient_table[, 4],
-          n = nrow(dat)
-        )
+      dat <- island_data[keep, , drop = FALSE]
+      model_data <- dat[
+        is.finite(dat$recorded_richness) &
+          is.finite(dat$area_2) &
+          is.finite(dat$distance) &
+          dat$area_2 > 0 &
+          dat$distance > 0,
+        ,
+        drop = FALSE
+      ]
+      if (nrow(model_data) < 3) {
+        return(NULL)
+      }
+      fit <- lm(
+        log10(recorded_richness + 1) ~
+          log10(area_2 / 1e6) + log10(distance / 1000),
+        data = model_data
+      )
+      coefficient_table <- coef(summary(fit))
+      data.frame(
+        taxon = taxon,
+        scenario = scenario,
+        term = row.names(coefficient_table),
+        estimate = coefficient_table[, 1],
+        p_value = coefficient_table[, 4],
+        n = nrow(model_data),
+        excluded_nonfinite = nrow(dat) - nrow(model_data)
+      )
     })
   )
   if (!is.null(model_data)) {
@@ -3143,21 +3221,21 @@ median(amphausislnoZero$area_2/1e6, na.rm=T)
 mad(amphausislnoZero$area_2/1e6, na.rm=T, constant=0.5)
 sd(amphausislnoZero$area_2/1e6, na.rm=T)/sqrt(dim(amphausislnoZero)[1])
 
-## Survey-completeness sensitivity
-## No-record islands are not confirmed absences unless their FIDs are supplied
+## survey-completeness sensitivity
+## no-record islands are not confirmed absences unless their FIDs are supplied
 ## in a separate evidence-based file.
 confirmed_zero_file <- Sys.getenv("AUS_CONFIRMED_ZERO_FID_FILE", unset = "")
 confirmed_zero_fids <- integer(0)
 if (nzchar(confirmed_zero_file)) {
   if (!file.exists(confirmed_zero_file)) {
-    stop("Confirmed-zero FID file not found: ", confirmed_zero_file)
+    stop("confirmed-zero FID file not found: ", confirmed_zero_file)
   }
   confirmed_zero_data <- read.csv(
     confirmed_zero_file,
     stringsAsFactors = FALSE
   )
   if (!"FID" %in% names(confirmed_zero_data)) {
-    stop("Confirmed-zero FID file must contain an FID column: ",
+    stop("confirmed-zero FID file must contain an FID column: ",
          confirmed_zero_file)
   }
   confirmed_zero_fids <- confirmed_zero_data$FID
@@ -3383,6 +3461,7 @@ islcentroids <- read.csv("ausislcorrlatloncrds.csv", header=T, stringsAsFactors=
 hist(islcentroids$lat, breaks=100, main="", xlab="latitude")
 
 # merge with islcentroids to examine latitudinal trends in SR/taxon
+ausislalaNoZero.NoDups <- read.csv("AusIslalaNoZero.NoDups.csv", header=T, stringsAsFactors=F)
 ausIslalaNoZero.NoDupsLL <- merge(ausislalaNoZero.NoDups, islcentroids, by="FID", all.x=F)
 head(ausIslalaNoZero.NoDupsLL)
 setwd("~/Documents/Papers/Biogeography/Aus Isl traits/out")
@@ -4821,8 +4900,8 @@ for (trait in other_vars) {
 
 
 
-# Some are correlated with mass. 
-# Consider using residuals against mass for beak length, beak width, 
+# some are correlated with mass.
+# consider using residuals against mass for beak length, beak width,
 # beak depth, tarsus length, wing length, and tail length
 logresids <- function (x,y) { LogResid <- resid(lm(log(x)~log(y))) }
 bl_traits$BeakLengthResids <- logresids(bl_traits$Mass,bl_traits$Beak.Length_Nares)
@@ -5404,9 +5483,9 @@ bird_fd_richness_null <- richness_constrained_fd_null(
 ## reptile and amphibian trait analyses ##
 ########################################
 
-## Trait values are kept separate from occurrence data and are not imputed.
-## ReptTraits and AmphiBIO are secondary compilations; the amphibian
-## morphology files retain measurements compiled from their cited literature.
+## trait values kept separate from occurrence data and not imputed
+## ReptTraits and AmphiBIO are secondary compilations; amphibian
+## morphology files retain measurements compiled from their cited literature
 trait_output_dir <- Sys.getenv(
   "AUS_ISL_TRAIT_OUTPUT_DIR",
   unset = file.path(repo_start_dir, "out")
@@ -5509,9 +5588,20 @@ amphibian_morphology <- amphibian_sources$morphology |>
     svl_mm = ifelse(is.infinite(svl_mm), NA, svl_mm),
     hindlimb_mm = ifelse(is.infinite(hindlimb_mm), NA, hindlimb_mm),
     forelimb_mm = ifelse(is.infinite(forelimb_mm), NA, forelimb_mm),
-    log_svl = log(svl_mm),
-    hindlimb_relative = log(hindlimb_mm / svl_mm),
-    forelimb_relative = log(forelimb_mm / svl_mm),
+    log_svl = log(ifelse(is.finite(svl_mm) & svl_mm > 0,
+                         svl_mm, NA_real_)),
+    hindlimb_relative = log(ifelse(
+      is.finite(hindlimb_mm) & hindlimb_mm > 0 &
+        is.finite(svl_mm) & svl_mm > 0,
+      hindlimb_mm / svl_mm,
+      NA_real_
+    )),
+    forelimb_relative = log(ifelse(
+      is.finite(forelimb_mm) & forelimb_mm > 0 &
+        is.finite(svl_mm) & svl_mm > 0,
+      forelimb_mm / svl_mm,
+      NA_real_
+    )),
     record_source = "Amphibian traits database (10.1111/geb.13656)",
     value_source = "measurements compiled from publications"
   )
@@ -5547,12 +5637,13 @@ amphibian_core <- run_herp_trait_suite(
   taxon = "amphibians",
   island_species = amphibian_island_species,
   trait_data = amphibian_traits,
-  trait_columns = c("log_body_size", "log_body_mass",
+  trait_columns = c("log_body_size",
                     "reproductive_direct", "reproductive_larval",
                     "reproductive_viviparous"),
-  trait_types = c("Q", "Q", "F", "F", "F"),
+  trait_types = c("Q", "F", "F", "F"),
   output_dir = trait_output_dir,
-  output_prefix = "AUS_amphibian_traits_core"
+  output_prefix = "AUS_amphibian_traits_core",
+  min_species = 2
 )
 amphibian_ecology_suite <- run_herp_trait_suite(
   taxon = "amphibians",
@@ -5568,8 +5659,8 @@ amphibian_ecology_suite <- run_herp_trait_suite(
   output_prefix = "AUS_amphibian_traits_ecology"
 )
 
-## Direct measurement candidates are analysed separately because coverage
-## differs strongly among orders and the morphology table is measurement-based.
+## direct measurement candidates analysed separately because coverage
+## differs strongly among orders and morphology table is measurement-based
 amphibian_morphology_suite <- run_herp_trait_suite(
   taxon = "amphibians",
   island_species = amphibian_island_species,
@@ -5599,7 +5690,8 @@ if (!is.null(amphibian_core)) {
     taxon = "amphibians",
     output_dir = trait_output_dir,
     output_prefix = "AUS_amphibian_core",
-    n_iter = 999
+    n_iter = 999,
+    axes = "PC1"
   )
 }
 
