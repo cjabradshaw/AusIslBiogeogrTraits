@@ -4,6 +4,7 @@
 ## globalecologyflinders.com
 ## July 2025 / updated August 2026 / updated December 2026
 
+library(betapart)
 library(boot)
 library(colorBlindness)
 library(cowplot)
@@ -24,6 +25,7 @@ library(sf)
 library(terra)
 library(tibble)
 library(tidyr)
+
 
 repo_start_dir <- getwd()
 
@@ -7030,7 +7032,16 @@ saveRDS(jac_long, "mam_jac_long.rds")
 
 distance_cut <- distance_long
 names(distance_cut)[names(distance_cut)==c("Row","Column","Distance")] <- c("Place1","Place2","Distance")
-distance_cut <- half_cut(distance_cut)
+place1_numeric <- suppressWarnings(as.numeric(as.character(distance_cut$Place1)))
+place2_numeric <- suppressWarnings(as.numeric(as.character(distance_cut$Place2)))
+numeric_ids <- is.finite(place1_numeric) & is.finite(place2_numeric)
+keep_distance_pairs <- !is.na(distance_cut$Distance) &
+  ifelse(
+    numeric_ids,
+    place1_numeric < place2_numeric,
+    as.character(distance_cut$Place1) < as.character(distance_cut$Place2)
+  )
+distance_cut <- distance_cut[keep_distance_pairs, , drop = FALSE]
 names(distance_cut)[names(distance_cut)==c("Place1","Place2","Distance")] <- c("Row","Column","Distance")
 
 # add volumes of different communities to the overlap data
@@ -7367,7 +7378,7 @@ for (trait in other_vars) {
        pch = 16, col = "darkgreen")
 }
 
-
+par(mfrow=c(1, 1))  # reset to single plot)
 
 # Some are correlated with mass. 
 # Consider using residuals against mass for beak length, beak width, 
@@ -7565,7 +7576,7 @@ traits_summ <- mFD::sp.tr.summary(
 traits_summ$"tr_types" 
 traits_summ$"mod_list"
 
-# Summary of the assemblages * species dataframe:
+# summary of assemblages * species dataframe:
 island_pres_mat <- island_pres_df
 row.names(island_pres_mat) <- island_pres_mat$FID
 island_pres_mat$FID <- NULL
@@ -8532,7 +8543,6 @@ av.turn.dist.noNA.j1.plot2
 #####################################################################################
 ## compute turnover and nestedness components of beta diversity for species richness
 
-library(betapart)
 
 ## mammals
 head(mam_pres_mat_df_noZero)
@@ -9746,10 +9756,7 @@ islandA.dens.plot +
 ## as functions of inter-island distance by taxon
 ############################################################
 
-library(dplyr)
-library(tidyr)
-library(ggplot2)
-library(betapart)
+
 
 ############################################################
 ## 1. Prepare presence-absence matrices
