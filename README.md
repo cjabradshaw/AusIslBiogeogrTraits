@@ -41,7 +41,7 @@ The workflow is implemented in dependency order in `scripts/islbiogeogrtraits.R`
 - <code>amphislavala.zip</code>: <a href="https://www.ala.org.au">Atlas of Living Australia</a> data for amphibians 🐸 species (shapefile).
 - <code>ausislands.zip</code>: Australian islands shapefile (Australian Albers Equal Area projection). Derived from the <a href="http://www.abs.gov.au/statistics/standards/australian-statistical-geography-standard-asgs-edition-3/jul2021-jun2026/access-and-downloads/digital-boundary-files">Australian Bureau of Statistics</a>.
 - <code>ausislandsAlbersGeom_corrected.zip</code>: Australian islands shapefile  (Australian Albers Equal Area projection) after removing ~ 30% of islands following criteria outlined in the main text.
-- <em>mainlandsLL.zip</em>: mainlands (Australia and surrounding continents) in lat/lon datum.
+- <code>mainlandsLL.zip</code>: mainlands (Australia and surrounding continents) in lat/lon datum.
 
 ### <a href="https://github.com/cjabradshaw/AusIslBiogeogrTraits/tree/main/data/distance">Distance</a>
 - <code>ausIslDist2mainlAlbers.csv</code>: shortest straight-line distance of all Australian islands to mainland.
