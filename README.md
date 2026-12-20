@@ -22,8 +22,8 @@ This repository contains the R workflow and input data used to examine how islan
 2. Exclude mainland records and intersect occurrences with island polygons in QGIS to assign the shared island identifier (`FID`).
 3. Remove introduced, marine, ambiguous, and otherwise unsuitable records; standardise taxonomy; then calculate unique species richness for each island.
 4. Model species richness against island area and mainland isolation, including boosted-regression-tree analyses of relative predictor influence.
-5. Match cleaned bird and mammal records to AVONET and SahulTraits data, respectively; calculate Gower distances and principal-coordinate trait spaces; and estimate functional-diversity metrics.
-6. Match reptiles to ReptTraits and amphibians to AmphiBIO plus the amphibian morphology database; analyse separate trait suites for body size/life history, ecology, and morphology, retaining coverage and source provenance rather than imputing missing values.
+5. Match cleaned bird and mammal records to <em>AVONET</em> and <em>SahulTraits</em> data, respectively; calculate Gower distances and principal-coordinate trait spaces; and estimate functional-diversity metrics.
+6. Match reptiles to <em>ReptTraits</em> and amphibians to <em>AmphiBIO</em> plus the amphibian morphology database; analyse separate trait suites for body size/life history, ecology, and morphology, retaining coverage and source provenance rather than imputing missing values.
 7. Classify islands with no records as either explicitly confirmed zeros or unknown survey status; export sensitivity models that compare recorded-presence, confirmed-zero, and all-no-records-as-zero scenarios.
 8. Compare observed functional richness with richness-constrained random assemblages drawn from the regional trait pool, reporting null intervals, standardised effect sizes, and area/isolation models.
 9. Calculate pairwise species and functional dissimilarity among islands, partitioning beta diversity into turnover and nestedness components, and relate these to between-island distance.
