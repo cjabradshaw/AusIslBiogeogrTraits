@@ -44,24 +44,24 @@ The workflow is implemented in dependency order in `scripts/islbiogeogrtraits.R`
 - <em>mainlandsLL.zip</em>: mainlands (Australia and surrounding continents) in lat/lon datum.
 
 ### <a href="https://github.com/cjabradshaw/AusIslBiogeogrTraits/tree/main/data/distance">Distance</a>
-- <em>ausIslDist2mainlAlbers.csv</em>: shortest straight-line distance of all Australian islands to mainland.
-- <em>d2ausislandscorr.csv</em>: shortest straight-line distance of processed (i.e., removing ~ 30% of islands; see main text) Australian islands to mainland.
+- <code>ausIslDist2mainlAlbers.csv</code>: shortest straight-line distance of all Australian islands to mainland.
+- <code>d2ausislandscorr.csv</code>: shortest straight-line distance of processed (i.e., removing ~ 30% of islands; see main text) Australian islands to mainland.
 
 ### RDS
 Due to file-size constraints in Github, we do not provide the *.rds (serialised interface for single objects) files mentioned in the script. However, these files are not required to repeat the analyses because the pre-processed GIS shapefiles (ausislavala.shp, ausislmamala.shp, ausislreptala.shp, ausislamphala.shp) include the necessary information (code with *.rds files shown for understanding the workflow only).
 
 ### <a href="https://github.com/cjabradshaw/AusIslBiogeogrTraits/tree/main/data/traits">Traits</a>
 #### Birds
-- <em>AVONET1_Birdlife.xlsx</em>: <a href="https://doi.org/10.1111/ele.13898">AVONET</a> BirdLife bird 🐦‍⬛ traits dataset
-- <em>AVONET2_eBird.xlsx</em>: <a href="https://doi.org/10.1111/ele.13898">AVONET</a> eBird traits bird 🐦‍⬛ dataset
-- <em>AVONET3_BirdTree.xlsx</em>: <a href="https://doi.org/10.1111/ele.13898">AVONET</a> BirdTree bird 🐦‍⬛ traits dataset
+- <code>AVONET1_Birdlife.xlsx</code>: <a href="https://doi.org/10.1111/ele.13898">AVONET</a> BirdLife bird 🐦‍⬛ traits dataset
+- <code>AVONET2_eBird.xlsx</code>: <a href="https://doi.org/10.1111/ele.13898">AVONET</a> eBird traits bird 🐦‍⬛ dataset
+- <code>AVONET3_BirdTree.xlsx</code>: <a href="https://doi.org/10.1111/ele.13898">AVONET</a> BirdTree bird 🐦‍⬛ traits dataset
 
 #### Mammals
-- <em>SahulTraitsMam.csv</em>: SahulTraits mammal 🦘 traits database
+- <code>SahulTraitsMam.csv</code>: SahulTraits mammal 🦘 traits database
 
 #### Reptiles and amphibians
-- <em>ReptTraits_v1-2.xlsx</em>: ReptTraits reptile ecological-trait database (<a href="https://doi.org/10.1038/s41597-024-03079-5">doi:10.1038/s41597-024-03079-5</a>)
-- <em>amphibians/AmphiBIO_v1/AmphiBIO_v1.csv</em>: AmphiBIO amphibian ecological traits (<a href="https://doi.org/10.1038/sdata.2017.123">doi:10.1038/sdata.2017.123</a>)
+- <code>ReptTraits_v1-2.xlsx</code>: ReptTraits reptile ecological-trait database (<a href="https://doi.org/10.1038/s41597-024-03079-5">doi:10.1038/s41597-024-03079-5</a>)
+- <code>amphibians/AmphiBIO_v1/AmphiBIO_v1.csv</code>: AmphiBIO amphibian ecological traits (<a href="https://doi.org/10.1038/sdata.2017.123">doi:10.1038/sdata.2017.123</a>)
 - <code>/amphibians/amphibian traits database/</code>: amphibian morphological measurements from the amphibian traits database (<a href="https://doi.org/10.1111/geb.13656">doi:10.1111/geb.13656</a>)
 
 The script writes trait-suite coverage, unmatched species, functional-diversity indices, and a provenance table to the configured output directory. Trait suites use complete-case species only; missing values are not silently imputed. The amphibian core suite prioritises adult body size and reproductive mode; body mass is retained in the source data but excluded from this core suite because its coverage is substantially lower. Because amphibian islands are species-poor, this core suite accepts two-species islands and calculates one-dimensional FRic as the PCoA1 trait-space range, together with FDis and FNND.
