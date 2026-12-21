@@ -61,7 +61,7 @@ Due to file-size constraints in Github, we do not provide the <code>*.rds</code>
 
 #### Reptiles and amphibians
 - <code>ReptTraits_v1-2.xlsx</code>: <em>ReptTraits</em> reptile 🦎 ecological-trait database (<a href="https://doi.org/10.1038/s41597-024-03079-5">doi:10.1038/s41597-024-03079-5</a>)
-- <code>amphibians/AmphiBIO_v1/AmphiBIO_v1.csv</code>: <em>AmphiBIO</em> amphibian ecological traits (<a href="https://doi.org/10.1038/sdata.2017.123">doi:10.1038/sdata.2017.123</a>)
+- <code>amphibians/AmphiBIO_v1/AmphiBIO_v1.csv</code>: <em>AmphiBIO</em> amphibian 🐸 ecological traits (<a href="https://doi.org/10.1038/sdata.2017.123">doi:10.1038/sdata.2017.123</a>)
 - <code>/amphibians/amphibian traits database/</code>: amphibian 🐸 morphological measurements from the amphibian traits database (<a href="https://doi.org/10.1111/geb.13656">doi:10.1111/geb.13656</a>)
 
 The script writes trait-suite coverage, unmatched species, functional-diversity indices, and a provenance table to the configured output directory. Trait suites use complete-case species only; missing values are not silently imputed. The amphibian core suite prioritises adult body size and reproductive mode; body mass is retained in the source data but excluded from this core suite because its coverage is substantially lower. Its four core columns use grouped weights: body size receives 0.5 of the distance contribution and the three reproductive indicators jointly receive 0.5 (0.1667 each), preventing reproductive strategy from receiving three times the weight of body size. Because amphibian islands are species-poor, this core suite accepts two-species islands and calculates one-dimensional FRic as the PCoA1 trait-space range, together with FDis and FNND.
