@@ -46,12 +46,12 @@ Due to file-size constraints in Github, the <code>*.rds</code> files mentioned i
 
 ### <a href="https://github.com/cjabradshaw/AusIslBiogeogrTraits/tree/main/data/traits">Traits</a>
 #### Birds
-- <code>AVONET1_Birdlife.xlsx</code>: <a href="https://doi.org/10.1111/ele.13898">AVONET</a> BirdLife bird 🐦‍⬛ traits dataset
-- <code>AVONET2_eBird.xlsx</code>: <a href="https://doi.org/10.1111/ele.13898">AVONET</a> eBird traits bird 🐦‍⬛ dataset
-- <code>AVONET3_BirdTree.xlsx</code>: <a href="https://doi.org/10.1111/ele.13898">AVONET</a> BirdTree bird 🐦‍⬛ traits dataset
+- <code>AVONET1_Birdlife.xlsx</code>: <a href="https://doi.org/10.1111/ele.13898"><em>AVONET</em></a> BirdLife bird 🐦‍⬛ traits dataset
+- <code>AVONET2_eBird.xlsx</code>: <a href="https://doi.org/10.1111/ele.13898"><em>AVONET</em></a> eBird traits bird 🐦‍⬛ dataset
+- <code>AVONET3_BirdTree.xlsx</code>: <a href="https://doi.org/10.1111/ele.13898"><em>AVONET</em></a> BirdTree bird 🐦‍⬛ traits dataset
 
 #### Mammals
-- <code>SahulTraitsMam.csv</code>: SahulTraits mammal 🦘 traits database
+- <code>SahulTraitsMam.csv</code>: <em>SahulTraits</em> mammal 🦘 traits database
 
 #### Reptiles and amphibians
 - <code>ReptTraits_v1-2.xlsx</code>: <em>ReptTraits</em> reptile 🦎 ecological-trait database (<a href="https://doi.org/10.1038/s41597-024-03079-5">doi:10.1038/s41597-024-03079-5</a>)
