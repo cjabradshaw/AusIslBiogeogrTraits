@@ -1,0 +1,5 @@
+"taxon","suite","model","r_squared","n"
+"amphibians","core","FRic_vs_species_richness",0.377725191206467,88
+"amphibians","core","richness_adjusted_FRic_vs_area",0.00067153008330051,88
+"amphibians","core","FRic_vs_species_richness_area_isolation",0.378426380508065,88
+"amphibians","core","FRic_per_species_vs_species_richness",0.185363491596534,88

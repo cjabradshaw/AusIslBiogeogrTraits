@@ -27,7 +27,7 @@ library(tibble)
 library(tidyr)
 
 
-repo_start_dir <- getwd()
+repo_start_dir <- '/Users/brad0317/Documents/GitHub/AusIslBiogeogrTraits'
 
 # functions
 AICc <- function(...) {
@@ -158,7 +158,8 @@ run_herp_trait_suite <- function(
     trait_types,
     output_dir,
     output_prefix,
-    min_species = 3
+    min_species = 3,
+    trait_weights = NULL
 ) {
   if (!all(c("scientific", "FID") %in% names(island_species))) {
     stop("island_species must contain scientific and FID columns.")
@@ -169,6 +170,15 @@ run_herp_trait_suite <- function(
   }
   if (length(trait_columns) != length(trait_types)) {
     stop("trait_columns and trait_types must have equal lengths.")
+  }
+  use_user_weights <- !is.null(trait_weights)
+  if (is.null(trait_weights)) {
+    trait_weights <- rep(1, length(trait_columns))
+  }
+  if (length(trait_weights) != length(trait_columns) ||
+      any(!is.finite(trait_weights)) ||
+      any(trait_weights <= 0)) {
+    stop("trait_weights must contain one positive finite value per trait.")
   }
 
   island_species <- unique(island_species[, c("FID", "scientific")])
@@ -228,6 +238,7 @@ run_herp_trait_suite <- function(
     )
     trait_columns <- trait_columns[variable_traits]
     trait_types <- trait_types[variable_traits]
+    trait_weights <- trait_weights[variable_traits]
     species_traits <- species_traits[, c("scientific", trait_columns),
                                      drop = FALSE]
   }
@@ -242,7 +253,7 @@ run_herp_trait_suite <- function(
   trait_metadata <- data.frame(
     trait_name = trait_columns,
     trait_type = trait_types,
-    trait_weight = 1,
+    trait_weight = trait_weights,
     fuzzy_name = NA_character_,
     stringsAsFactors = FALSE
   )
@@ -284,7 +295,7 @@ run_herp_trait_suite <- function(
     metric = "gower",
     scale_euclid = "scale_center",
     ordinal_var = "classic",
-    weight_type = "equal",
+    weight_type = if (use_user_weights) "user" else "equal",
     stop_if_NA = TRUE
   )
   quality <- quality.fspaces(
@@ -358,7 +369,21 @@ run_herp_trait_suite <- function(
     row.names = FALSE
   )
 
-  model_data <- indices[is.finite(indices$fric) & indices$fric > 0, ]
+  model_keep <- is.finite(indices$fric) &
+    indices$fric > 0 &
+    is.finite(indices$larea) &
+    is.finite(indices$ldistance)
+  model_data <- indices[model_keep, , drop = FALSE]
+  model_exclusions <- indices[!model_keep, c("FID", "fric", "area_2",
+                                               "distance"), drop = FALSE]
+  if (nrow(model_exclusions) > 0) {
+    model_exclusions$reason <- "FRic, area, or distance was non-finite; FRic must be > 0"
+    write.csv(
+      model_exclusions,
+      file.path(output_dir, paste0(output_prefix, "_model_exclusions.csv")),
+      row.names = FALSE
+    )
+  }
   if (nrow(model_data) >= 3) {
     fric_fit <- lm(log10(fric) ~ larea + ldistance, data = model_data)
     coefficient_names <- names(coef(fric_fit))
@@ -373,7 +398,9 @@ run_herp_trait_suite <- function(
         term = coefficient_names,
         estimate = coef(fric_fit),
         p_value = p_values,
-        n = rep(nrow(model_data), length(coef(fric_fit)))
+        n_index = rep(nrow(indices), length(coef(fric_fit))),
+        n_model = rep(nrow(model_data), length(coef(fric_fit))),
+        n_excluded = rep(nrow(model_exclusions), length(coef(fric_fit)))
       ),
       file.path(output_dir, paste0(output_prefix, "_models.csv")),
       row.names = FALSE
@@ -5484,6 +5511,7 @@ bird_fd_richness_null <- richness_constrained_fd_null(
 ########################################
 ## reptile and amphibian trait analyses ##
 ########################################
+setwd('/Users/brad0317/Documents/GitHub/AusIslBiogeogrTraits')
 
 ## trait values kept separate from occurrence data and not imputed
 ## ReptTraits and AmphiBIO are secondary compilations; amphibian
@@ -5643,6 +5671,7 @@ amphibian_core <- run_herp_trait_suite(
                     "reproductive_direct", "reproductive_larval",
                     "reproductive_viviparous"),
   trait_types = c("Q", "F", "F", "F"),
+  trait_weights = c(0.5, 1 / 6, 1 / 6, 1 / 6),
   output_dir = trait_output_dir,
   output_prefix = "AUS_amphibian_traits_core",
   min_species = 2
