@@ -70,7 +70,11 @@ Trait-index files can contain more islands than the corresponding FRic regressio
 Islands without occurrence records are not treated as confirmed absences by default. To provide evidence-based confirmed-zero islands, set `AUS_CONFIRMED_ZERO_FID_FILE` to a CSV containing an `FID` column before running the ordered analysis. The script also writes richness-constrained functional-richness null-model outputs for each successfully fitted trait suite; these use the observed island richness as the fixed sample size and do not impute missing traits.
 
 ## Required R libraries
-<code>dismo</code>, <code>dplyr</code>, <code>galah</code>, <code>gawdis</code>, <code>gbm</code>, <code>ggplot2</code>, <code>gridExtra</code>, <code>mFD</code>, <code>readxl</code>,<code>sf</code>, <code>terra</code>
+The script directly loads the following libraries:
+
+<code>ape</code>, <code>betapart</code>, <code>boot</code>, <code>colorBlindness</code>, <code>cowplot</code>, <code>dismo</code>, <code>dplyr</code>, <code>galah</code>, <code>gawdis</code>, <code>gbm</code>, <code>geometry</code>, <code>ggforce</code>, <code>ggplot2</code>, <code>ggpubr</code>, <code>gridExtra</code>, <code>hypervolume</code>, <code>mFD</code>, <code>purrr</code>, <code>readr</code>, <code>readxl</code>, <code>reshape2</code>, <code>rgbif</code>, <code>sf</code>, <code>stringdist</code>, <code>stringr</code>, <code>terra</code>, <code>tibble</code>, and <code>tidyr</code>.
+
+The workflow also uses the namespace-qualified packages <code>vegan</code> and <code>doParallel</code>, plus <code>parallel</code> for cluster management.
 <br>
 <br>
 <p><a href="https://www.flinders.edu.au"><img align="bottom-left" src="www/Flinders_University_Logo_Horizontal_RGB_Master.png" alt="Flinders University logo" width="180" style="margin-top: 20px"></a> &nbsp; <a href="https://globalecologyflinders.com"><img align="bottom-left" src="www/GEL Logo Kaurna New Transp.png" alt="GEL logo" width="100" style="margin-top: 20px"></a>  &nbsp; &nbsp; <a href="https://ciehf.au"><img align="bottom-left" src="www/CIEHFlogoHorizTransp.png" alt="CIEHF logo" width="200" style="margin-top: 20px"></a>  &nbsp; &nbsp; &nbsp; <a href="https://www.epicaustralia.org.au"><img align="bottom-left" src="www/CabahFCL.jpg" alt="CABAH logo" width="180" style="margin-top: 20px"></a></p>

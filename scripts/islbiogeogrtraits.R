@@ -4,6 +4,7 @@
 ## globalecologyflinders.com
 ## July 2025 / updated August 2026 / updated December 2026
 
+library(ape)
 library(betapart)
 library(boot)
 library(colorBlindness)
