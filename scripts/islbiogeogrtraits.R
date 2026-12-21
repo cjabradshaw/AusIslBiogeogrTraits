@@ -483,6 +483,68 @@ phylogenetic_impute_traits <- function(
   imputations
 }
 
+average_imputed_trait_values <- function(imputations, output_dir,
+                                         output_prefix) {
+  if (is.null(imputations) || length(imputations) == 0) {
+    stop("At least one imputation is required to average trait values.")
+  }
+  trait_tables <- lapply(imputations, `[[`, "traits")
+  metadata_columns <- c(
+    "scientific", "record_source", "record_source.x", "record_source.y",
+    "value_source", "value_source.x", "value_source.y", "imputation",
+    "tree_index", "trait_provenance"
+  )
+  trait_columns <- setdiff(names(trait_tables[[1]]), metadata_columns)
+  species <- sort(unique(unlist(lapply(
+    trait_tables, function(x) as.character(x$scientific)
+  ))))
+  averaged <- data.frame(
+    scientific = species,
+    stringsAsFactors = FALSE,
+    check.names = FALSE
+  )
+  modal_value <- function(x) {
+    x <- as.character(x)
+    x <- x[!is.na(x) & nzchar(x)]
+    if (length(x) == 0) {
+      return(NA_character_)
+    }
+    names(sort(table(x), decreasing = TRUE))[1]
+  }
+  for (column in trait_columns) {
+    values <- lapply(trait_tables, function(x) {
+      if (!column %in% names(x)) {
+        return(rep(NA, length(species)))
+      }
+      x[[column]][match(species, as.character(x$scientific))]
+    })
+    if (all(vapply(values, is.numeric, logical(1)))) {
+      averaged[[column]] <- rowMeans(
+        do.call(cbind, values),
+        na.rm = TRUE
+      )
+      averaged[[column]][
+        rowSums(!is.na(do.call(cbind, values))) == 0
+      ] <- NA_real_
+    } else {
+      averaged[[column]] <- vapply(
+        seq_along(species),
+        function(i) modal_value(vapply(
+          values, function(x) as.character(x[i]), character(1)
+        )),
+        character(1)
+      )
+    }
+  }
+  dir.create(output_dir, recursive = TRUE, showWarnings = FALSE)
+  write.csv(
+    averaged,
+    file.path(output_dir, paste0(output_prefix, "_averaged_species_traits.csv")),
+    row.names = FALSE
+  )
+  averaged
+}
+
 run_herp_trait_suite <- function(
     taxon,
     island_species,
@@ -627,23 +689,39 @@ run_herp_trait_suite <- function(
   distance_trait_metadata$trait_type[
     distance_trait_metadata$trait_type == "F"
   ] <- "Q"
-  distance <- mFD::funct.dist(
-    sp_tr = species_traits,
-    tr_cat = distance_trait_metadata,
-    metric = "gower",
-    scale_euclid = "scale_center",
-    ordinal_var = "classic",
-    weight_type = if (use_user_weights) "user" else "equal",
-    stop_if_NA = TRUE
-  )
-  quality <- quality.fspaces(
-    sp_dist = distance,
-    fdendro = "average",
-    maxdim_pcoa = min(10, nrow(species_traits) - 1),
-    deviation_weighting = c("absolute", "squared"),
-    fdist_scaling = c(TRUE, FALSE)
-  )
-  coordinates <- quality$details_fspaces$sp_pc_coord
+  if (length(trait_columns) == 1 && trait_types[1] == "Q") {
+    trait_values <- as.numeric(species_traits[[trait_columns]])
+    trait_values <- as.numeric(scale(trait_values))
+    coordinates <- matrix(
+      trait_values,
+      ncol = 1,
+      dimnames = list(row.names(species_traits), "PC1")
+    )
+    distance <- stats::as.dist(abs(outer(trait_values, trait_values, "-")))
+    dimnames(distance) <- list(row.names(species_traits),
+                               row.names(species_traits))
+    quality <- list(
+      details_fspaces = list(sp_pc_coord = coordinates)
+    )
+  } else {
+    distance <- mFD::funct.dist(
+      sp_tr = species_traits,
+      tr_cat = distance_trait_metadata,
+      metric = if (all(trait_types == "Q")) "euclidean" else "gower",
+      scale_euclid = "scale_center",
+      ordinal_var = "classic",
+      weight_type = if (use_user_weights) "user" else "equal",
+      stop_if_NA = TRUE
+    )
+    quality <- quality.fspaces(
+      sp_dist = distance,
+      fdendro = "average",
+      maxdim_pcoa = min(10, nrow(species_traits) - 1),
+      deviation_weighting = c("absolute", "squared"),
+      fdist_scaling = c(TRUE, FALSE)
+    )
+    coordinates <- quality$details_fspaces$sp_pc_coord
+  }
   maximum_island_richness <- max(rowSums(presence))
   if (maximum_island_richness < min_species) {
     warning(
@@ -7154,6 +7232,11 @@ if (!is.null(reptile_imputations) &&
   mode_match <- match(imputed$scientific, reptile_traits$scientific)
   reptile_traits$reproductive_mode[mode_match] <- mode_labels[mode_index]
 }
+reptile_traits_average <- average_imputed_trait_values(
+  reptile_imputations,
+  trait_output_dir,
+  "AUS_reptile"
+)
 
 reptile_island_species <- unique(ausisles.reptala.spp[, c("FID", "scientific")])
 reptile_core <- run_herp_trait_suite(
@@ -7175,6 +7258,19 @@ reptile_ecology <- run_herp_trait_suite(
   trait_types = c("N", "N", "N", "N", "N"),
   output_dir = trait_output_dir,
   output_prefix = "AUS_reptile_traits_ecology"
+)
+reptile_all <- run_herp_trait_suite(
+  taxon = "reptiles",
+  island_species = reptile_island_species,
+  trait_data = reptile_traits_average,
+  trait_columns = c(
+    "log_body_mass", "log_body_length", "reproductive_mode",
+    "log_clutch_size", "diet", "microhabitat", "habitat",
+    "activity_period", "foraging_mode"
+  ),
+  trait_types = c("Q", "Q", "N", "Q", rep("N", 5)),
+  output_dir = trait_output_dir,
+  output_prefix = "AUS_reptile_traits_all"
 )
 reptile_life_history <- run_herp_trait_suite(
   taxon = "reptiles",
@@ -7352,6 +7448,11 @@ if (!is.null(amphibian_imputations) &&
                                      amphibian_traits$scientific)] <- imputed[[column]]
   }
 }
+amphibian_traits_average <- average_imputed_trait_values(
+  amphibian_imputations,
+  trait_output_dir,
+  "AUS_amphibian"
+)
 
 amphibian_core <- run_herp_trait_suite(
   taxon = "amphibians",
@@ -7390,6 +7491,24 @@ amphibian_morphology_suite <- run_herp_trait_suite(
   trait_types = c("Q", "Q", "Q"),
   output_dir = trait_output_dir,
   output_prefix = "AUS_amphibian_traits_morphology"
+)
+amphibian_all <- run_herp_trait_suite(
+  taxon = "amphibians",
+  island_species = amphibian_island_species,
+  trait_data = amphibian_traits_average,
+  trait_columns = c(
+    "log_body_size", "reproductive_direct",
+    "reproductive_larval", "reproductive_viviparous",
+    "habitat_fossorial", "habitat_terrestrial",
+    "habitat_aquatic", "habitat_arboreal",
+    "diet_arthropods", "diet_vertebrates",
+    "activity_diurnal", "activity_nocturnal",
+    "activity_crepuscular", "log_svl",
+    "hindlimb_relative", "forelimb_relative"
+  ),
+  trait_types = c("Q", rep("F", 12), rep("Q", 3)),
+  output_dir = trait_output_dir,
+  output_prefix = "AUS_amphibian_traits_all"
 )
 amphibian_svl_suite <- run_herp_trait_suite(
   taxon = "amphibians",
@@ -7816,6 +7935,7 @@ summary(av.Jacc.dist.fit.sc)
 av.Jacc.dist.fit.sc.summ <- summary(av.Jacc.dist.fit.sc)
 av.Jacc.dist.slope.sc <- coefficients(av.Jacc.dist.fit.sc)[2]
 av.Jacc.dist.slopeSE.sc <- av.Jacc.dist.fit.sc.summ$coefficients[2, 2]
+
 
 
 ## reptiles
@@ -11244,6 +11364,108 @@ run_herp_other_relationships <- function(suite, taxon, suite_name) {
   )
 }
 
+pool_herp_imputed_area_relationships <- function(
+    imputations,
+    island_species,
+    taxon,
+    suite_name,
+    trait_columns,
+    trait_types,
+    output_dir,
+    min_species = 3,
+    trait_weights = NULL
+) {
+  if (is.null(imputations) || length(imputations) == 0) {
+    warning("No imputations available for ", taxon, " ", suite_name, ".")
+    return(NULL)
+  }
+  results <- lapply(seq_along(imputations), function(i) {
+    traits <- imputations[[i]]$traits
+    if (taxon == "reptiles" &&
+        all(c("reproductive_mode", "reproductive_oviparous",
+              "reproductive_ovoviviparous",
+              "reproductive_viviparous") %in% names(traits))) {
+      mode_columns <- c("reproductive_oviparous",
+                        "reproductive_ovoviviparous",
+                        "reproductive_viviparous")
+      mode_labels <- c("oviparous", "ovoviviparous", "viviparous")
+      traits$reproductive_mode <- mode_labels[
+        max.col(as.matrix(traits[, mode_columns, drop = FALSE]),
+                ties.method = "first")
+      ]
+    }
+    suite <- run_herp_trait_suite(
+      taxon = taxon,
+      island_species = island_species,
+      trait_data = traits,
+      trait_columns = trait_columns,
+      trait_types = trait_types,
+      trait_weights = trait_weights,
+      output_dir = output_dir,
+      output_prefix = paste0(
+        "AUS_", taxon, "_mi", sprintf("%02d", i),
+        "_traits_", suite_name
+      ),
+      min_species = min_species
+    )
+    if (is.null(suite)) {
+      return(NULL)
+    }
+    relationships <- run_herp_area_difference_relationships(
+      suite = suite,
+      taxon = taxon,
+      suite_name = suite_name,
+      output_prefix = paste0(
+        "AUS_", taxon, "_mi", sprintf("%02d", i),
+        "_", suite_name
+      )
+    )
+    if (is.null(relationships) || is.null(relationships$data)) {
+      return(NULL)
+    }
+    relationships$data$imputation <- i
+    relationships$data
+  })
+  raw <- dplyr::bind_rows(results)
+  if (nrow(raw) == 0) {
+    warning("No usable imputed turnover/nestedness results for ",
+            taxon, " ", suite_name, ".")
+    return(NULL)
+  }
+  pooled <- raw |>
+    dplyr::group_by(FID, TargetFID) |>
+    dplyr::summarise(
+      BJtu = mean(BJtu, na.rm = TRUE),
+      BJne = mean(BJne, na.rm = TRUE),
+      lBJtu = mean(lBJtu, na.rm = TRUE),
+      lBJne = mean(lBJne, na.rm = TRUE),
+      labsarea_diff = mean(labsarea_diff, na.rm = TRUE),
+      n_imputations = dplyr::n(),
+      sd_lBJtu = sd(lBJtu, na.rm = TRUE),
+      sd_lBJne = sd(lBJne, na.rm = TRUE),
+      .groups = "drop"
+    )
+  write.csv(
+    raw,
+    file.path(
+      output_dir,
+      paste0("AUS_", taxon, "_", suite_name,
+             "_turn_nest_AIdiffs_all_imputations.csv")
+    ),
+    row.names = FALSE
+  )
+  write.csv(
+    pooled,
+    file.path(
+      output_dir,
+      paste0("AUS_", taxon, "_", suite_name,
+             "_turn_nest_AIdiffs_pooled.csv")
+    ),
+    row.names = FALSE
+  )
+  pooled
+}
+
 if (exists("reptile_core") && !is.null(reptile_core)) {
   reptile_core_other_relationships <- run_herp_other_relationships(
     reptile_core, "reptiles", "core"
@@ -11401,12 +11623,28 @@ summary(fit.mam.tnest.Adiff)
 
 
 ## reptiles and amphibians
-run_herp_area_difference_relationships <- function(suite, taxon, suite_name) {
+run_herp_area_difference_relationships <- function(
+    suite,
+    taxon,
+    suite_name,
+    output_prefix = paste0("AUS_", taxon, "_", suite_name)
+) {
   if (is.null(suite) || is.null(suite$presence) || is.null(suite$quality)) {
     return(NULL)
   }
   coordinates <- suite$quality$details_fspaces$sp_pc_coord
   presence <- suite$presence
+  common_species <- intersect(colnames(presence), row.names(coordinates))
+  presence <- presence[, common_species, drop = FALSE]
+  coordinates <- coordinates[common_species, , drop = FALSE]
+  present_species <- colSums(presence) > 0
+  presence <- presence[, present_species, drop = FALSE]
+  coordinates <- coordinates[colnames(presence), , drop = FALSE]
+  if (ncol(presence) < 3) {
+    warning("Fewer than three species occur in the islands retained for ",
+            taxon, " ", suite_name, " functional beta-diversity.")
+    return(NULL)
+  }
   variable_axes <- apply(
     coordinates,
     2,
@@ -11435,7 +11673,7 @@ run_herp_area_difference_relationships <- function(suite, taxon, suite_name) {
       asb_sp_occ = presence,
       beta_family = "Jaccard",
       details_returned = FALSE,
-      betapart_chullopt = list(conv1 = "QJ", conv2 = "QJ")
+      betapart_chullopt = list(conv1 = "QJ", conv2 = "TR")
     ),
     error = function(err) {
       warning("Functional beta-diversity failed for ", taxon, " ",
@@ -11476,7 +11714,6 @@ run_herp_area_difference_relationships <- function(suite, taxon, suite_name) {
   dat$usable_for_model <- is.finite(dat$lBJtu) &
     is.finite(dat$lBJne) &
     is.finite(dat$labsarea_diff)
-  prefix <- paste0("AUS_", taxon, "_", suite_name)
   relationship_repo_dir <- Sys.getenv(
     "AUS_ISL_REPO_DIR",
     unset = repo_start_dir
@@ -11496,7 +11733,7 @@ run_herp_area_difference_relationships <- function(suite, taxon, suite_name) {
     dat,
     file.path(
       relationship_output_dir,
-      paste0(prefix, "_turn_nest_AIdiffs.csv")
+      paste0(output_prefix, "_turn_nest_AIdiffs.csv")
     ),
     row.names = FALSE
   )
@@ -11536,34 +11773,20 @@ run_herp_area_difference_relationships <- function(suite, taxon, suite_name) {
   )
 }
 
-if (exists("reptile_core") && !is.null(reptile_core)) {
-  reptile_core_area_relationships <- run_herp_area_difference_relationships(
-    reptile_core, "reptiles", "core"
+if (exists("reptile_all") && !is.null(reptile_all)) {
+  reptile_all_area_relationships <- run_herp_area_difference_relationships(
+    reptile_all, "reptiles", "all"
   )
 }
-if (exists("reptile_ecology") && !is.null(reptile_ecology)) {
-  reptile_ecology_area_relationships <- run_herp_area_difference_relationships(
-    reptile_ecology, "reptiles", "ecology"
-  )
-}
-if (exists("amphibian_core") && !is.null(amphibian_core)) {
-  amphibian_core_area_relationships <- run_herp_area_difference_relationships(
-    amphibian_core, "amphibians", "core"
-  )
-}
-if (exists("amphibian_ecology_suite") && !is.null(amphibian_ecology_suite)) {
-  amphibian_ecology_area_relationships <-
+if (exists("amphibian_all") && !is.null(amphibian_all)) {
+  amphibian_all_area_relationships <-
     run_herp_area_difference_relationships(
-      amphibian_ecology_suite, "amphibians", "ecology"
+      amphibian_all, "amphibians", "all"
     )
 }
-if (exists("amphibian_morphology_suite") &&
-    !is.null(amphibian_morphology_suite)) {
-  amphibian_morphology_area_relationships <-
-    run_herp_area_difference_relationships(
-      amphibian_morphology_suite, "amphibians", "morphology"
-    )
-}
+
+herp_mi_output_dir <- file.path(repo_start_dir, "out")
+dir.create(herp_mi_output_dir, recursive = TRUE, showWarnings = FALSE)
 
 relationship_repo_dir <- Sys.getenv(
   "AUS_ISL_REPO_DIR",
@@ -11577,14 +11800,10 @@ if (!file.exists(file.path(relationship_repo_dir, "scripts",
 relationship_output_dir <- file.path(relationship_repo_dir, "out")
 dir.create(relationship_output_dir, recursive = TRUE, showWarnings = FALSE)
 herp_relationship_specs <- data.frame(
-  taxon = c("reptiles", "reptiles", "amphibians", "amphibians",
-            "amphibians"),
-  suite = c("core", "ecology", "core", "ecology", "morphology"),
-  object = c("reptile_core_area_relationships",
-             "reptile_ecology_area_relationships",
-             "amphibian_core_area_relationships",
-             "amphibian_ecology_area_relationships",
-             "amphibian_morphology_area_relationships"),
+  taxon = c("reptiles", "amphibians"),
+  suite = c("all", "all"),
+  object = c("reptile_all_area_relationships",
+             "amphibian_all_area_relationships"),
   stringsAsFactors = FALSE
 )
 herp_relationship_status <- do.call(
