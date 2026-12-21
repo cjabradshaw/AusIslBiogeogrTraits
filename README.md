@@ -22,8 +22,8 @@ This repository contains the R workflow and input data used to examine how islan
 2. Exclude mainland records and intersect occurrences with island polygons in QGIS to assign the shared island identifier (`FID`).
 3. Remove introduced, marine, ambiguous, and otherwise unsuitable records; standardise taxonomy; then calculate unique species richness for each island.
 4. Model species richness against island area and mainland isolation, including boosted-regression-tree analyses of relative predictor influence.
-5. Match cleaned bird and mammal records to AVONET and SahulTraits data, respectively; calculate Gower distances and principal-coordinate trait spaces; and estimate functional-diversity metrics.
-6. Match reptiles to ReptTraits and amphibians to AmphiBIO plus the amphibian morphology database; analyse separate trait suites for body size/life history, ecology, and morphology, retaining coverage and source provenance rather than imputing missing values.
+5. Match cleaned bird and mammal records to <em>AVONET</em> and <em>SahulTraits</em> data, respectively; calculate Gower distances and principal-coordinate trait spaces; and estimate functional-diversity metrics.
+6. Match reptiles to <em>ReptTraits</em> and amphibians to <em>AmphiBIO</em> plus the amphibian morphology database; analyse separate trait suites for body size/life history, ecology, and morphology, retaining coverage and source provenance rather than imputing missing values.
 7. Classify islands with no records as either explicitly confirmed zeros or unknown survey status; export sensitivity models that compare recorded-presence, confirmed-zero, and all-no-records-as-zero scenarios.
 8. Compare observed functional richness with richness-constrained random assemblages drawn from the regional trait pool, reporting null intervals, standardised effect sizes, and area/isolation models.
 9. Calculate pairwise species and functional dissimilarity among islands, partitioning beta diversity into turnover and nestedness components, and relate these to between-island distance.
@@ -35,34 +35,34 @@ The workflow is implemented in dependency order in `scripts/islbiogeogrtraits.R`
 
 ## <a href="https://github.com/cjabradshaw/AusIslBiogeogrTraits/tree/main/data">Data</a>
 ### <a href="https://github.com/cjabradshaw/AusIslBiogeogrTraits/tree/main/data/gis">GIS layers</a>
-- <em>ausislavala.zip</em>: <a href="https://www.ala.org.au">Atlas of Living Australia</a> data for bird 🦅 species (shapefile). Due to Github file-size constraints, we have broken the zip file into similar-sized chunks. Combine chunks aa to ah using the following Terminal (or equivalent) command: <code>cat ausislavalazip_chunk_* > ausislavala.zip</code>. Once chunks are recombined, unzip the corresponding shapefile.
-- <em>reptislavala.zip</em>: <a href="https://www.ala.org.au">Atlas of Living Australia</a> data for reptile 🦎 species (shapefile).
-- <em>mamaislavala.zip</em>: <a href="https://www.ala.org.au">Atlas of Living Australia</a> data for mammal 🦘 species (shapefile).
-- <em>amphislavala.zip</em>: <a href="https://www.ala.org.au">Atlas of Living Australia</a> data for amphibians 🐸 species (shapefile).
-- <em>ausislands.zip</em>: Australian islands shapefile (Australian Albers Equal Area projection). Derived from the <a href="http://www.abs.gov.au/statistics/standards/australian-statistical-geography-standard-asgs-edition-3/jul2021-jun2026/access-and-downloads/digital-boundary-files">Australian Bureau of Statistics</a>.
-- <em>ausislandsAlbersGeom_corrected.zip</em>: Australian islands shapefile  (Australian Albers Equal Area projection) after removing ~ 30% of islands following criteria outlined in the main text.
-- <em>mainlandsLL.zip</em>: mainlands (Australia and surrounding continents) in lat/lon datum.
+- <code>ausislavala.zip</code>: <a href="https://www.ala.org.au">Atlas of Living Australia</a> data for bird 🦅 species (shapefile). Due to Github file-size constraints, we have broken the zip file into similar-sized chunks. Combine chunks aa to ah using the following Terminal (or equivalent) command: <code>cat ausislavalazip_chunk_* > ausislavala.zip</code>. Once chunks are recombined, unzip the corresponding shapefile.
+- <code>reptislavala.zip</code>: <a href="https://www.ala.org.au">Atlas of Living Australia</a> data for reptile 🦎 species (shapefile).
+- <code>mamaislavala.zip</code>: <a href="https://www.ala.org.au">Atlas of Living Australia</a> data for mammal 🦘 species (shapefile).
+- <code>amphislavala.zip</code>: <a href="https://www.ala.org.au">Atlas of Living Australia</a> data for amphibians 🐸 species (shapefile).
+- <code>ausislands.zip</code>: Australian islands shapefile (Australian Albers Equal Area projection). Derived from the <a href="http://www.abs.gov.au/statistics/standards/australian-statistical-geography-standard-asgs-edition-3/jul2021-jun2026/access-and-downloads/digital-boundary-files">Australian Bureau of Statistics</a>.
+- <code>ausislandsAlbersGeom_corrected.zip</code>: Australian islands shapefile  (Australian Albers Equal Area projection) after removing ~ 30% of islands following criteria outlined in the main text.
+- <code>mainlandsLL.zip</code>: mainlands (Australia and surrounding continents) in lat/lon datum.
 
 ### <a href="https://github.com/cjabradshaw/AusIslBiogeogrTraits/tree/main/data/distance">Distance</a>
-- <em>ausIslDist2mainlAlbers.csv</em>: shortest straight-line distance of all Australian islands to mainland.
-- <em>d2ausislandscorr.csv</em>: shortest straight-line distance of processed (i.e., removing ~ 30% of islands; see main text) Australian islands to mainland.
+- <code>ausIslDist2mainlAlbers.csv</code>: shortest straight-line distance of all Australian islands to mainland.
+- <code>d2ausislandscorr.csv</code>: shortest straight-line distance of processed (i.e., removing ~ 30% of islands; see main text) Australian islands to mainland.
 
 ### RDS
-Due to file-size constraints in Github, we do not provide the *.rds (serialised interface for single objects) files mentioned in the script. However, these files are not required to repeat the analyses because the pre-processed GIS shapefiles (ausislavala.shp, ausislmamala.shp, ausislreptala.shp, ausislamphala.shp) include the necessary information (code with *.rds files shown for understanding the workflow only).
+Due to file-size constraints in Github, we do not provide the <code>*.rds</code> (serialised interface for single objects) files mentioned in the script. However, these files are not required to repeat the analyses because the pre-processed GIS shapefiles (<code>ausislavala.shp</code>, <code>ausislmamala.shp</code>, <code>ausislreptala.shp</code>, <code>ausislamphala.shp</code>) include the necessary information (code with *.rds files shown for understanding the workflow only).
 
 ### <a href="https://github.com/cjabradshaw/AusIslBiogeogrTraits/tree/main/data/traits">Traits</a>
 #### Birds
-- <em>AVONET1_Birdlife.xlsx</em>: <a href="https://doi.org/10.1111/ele.13898">AVONET</a> BirdLife bird 🐦‍⬛ traits dataset
-- <em>AVONET2_eBird.xlsx</em>: <a href="https://doi.org/10.1111/ele.13898">AVONET</a> eBird traits bird 🐦‍⬛ dataset
-- <em>AVONET3_BirdTree.xlsx</em>: <a href="https://doi.org/10.1111/ele.13898">AVONET</a> BirdTree bird 🐦‍⬛ traits dataset
+- <code>AVONET1_Birdlife.xlsx</code>: <a href="https://doi.org/10.1111/ele.13898">AVONET</a> BirdLife bird 🐦‍⬛ traits dataset
+- <code>AVONET2_eBird.xlsx</code>: <a href="https://doi.org/10.1111/ele.13898">AVONET</a> eBird traits bird 🐦‍⬛ dataset
+- <code>AVONET3_BirdTree.xlsx</code>: <a href="https://doi.org/10.1111/ele.13898">AVONET</a> BirdTree bird 🐦‍⬛ traits dataset
 
 #### Mammals
-- <em>SahulTraitsMam.csv</em>: SahulTraits mammal 🦘 traits database
+- <code>SahulTraitsMam.csv</code>: SahulTraits mammal 🦘 traits database
 
 #### Reptiles and amphibians
-- <em>ReptTraits_v1-2.xlsx</em>: ReptTraits reptile ecological-trait database (<a href="https://doi.org/10.1038/s41597-024-03079-5">doi:10.1038/s41597-024-03079-5</a>)
-- <em>amphibians/AmphiBIO_v1/AmphiBIO_v1.csv</em>: AmphiBIO amphibian ecological traits (<a href="https://doi.org/10.1038/sdata.2017.123">doi:10.1038/sdata.2017.123</a>)
-- <em>amphibians/amphibian traits database /</em>: amphibian morphological measurements from the amphibian traits database (<a href="https://doi.org/10.1111/geb.13656">doi:10.1111/geb.13656</a>)
+- <code>ReptTraits_v1-2.xlsx</code>: <em>ReptTraits</em> reptile ecological-trait database (<a href="https://doi.org/10.1038/s41597-024-03079-5">doi:10.1038/s41597-024-03079-5</a>)
+- <code>amphibians/AmphiBIO_v1/AmphiBIO_v1.csv</code>: <em>AmphiBIO</em> amphibian ecological traits (<a href="https://doi.org/10.1038/sdata.2017.123">doi:10.1038/sdata.2017.123</a>)
+- <code>/amphibians/amphibian traits database/</code>: amphibian morphological measurements from the amphibian traits database (<a href="https://doi.org/10.1111/geb.13656">doi:10.1111/geb.13656</a>)
 
 The script writes trait-suite coverage, unmatched species, functional-diversity indices, and a provenance table to the configured output directory. Trait suites use complete-case species only; missing values are not silently imputed. The amphibian core suite prioritises adult body size and reproductive mode; body mass is retained in the source data but excluded from this core suite because its coverage is substantially lower. Because amphibian islands are species-poor, this core suite accepts two-species islands and calculates one-dimensional FRic as the PCoA1 trait-space range, together with FDis and FNND.
 
