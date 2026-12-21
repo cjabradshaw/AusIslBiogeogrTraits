@@ -1,4 +1,0 @@
-"taxon","term","estimate","p_value","n"
-"amphibians","(Intercept)",-0.315061967908107,0.0070789024869564,88
-"amphibians","larea",-0.0309005613822869,0.655589096546219,88
-"amphibians","ldistance",0.0931704209935665,0.212363997805322,88

@@ -1,5 +1,0 @@
-"taxon","trait","trait_type","n_island_species","n_matched","n_complete","coverage_complete"
-"amphibians","log_body_size","Q",95,84,77,0.810526315789474
-"amphibians","reproductive_direct","F",95,84,77,0.810526315789474
-"amphibians","reproductive_larval","F",95,84,77,0.810526315789474
-"amphibians","reproductive_viviparous","F",95,84,77,0.810526315789474

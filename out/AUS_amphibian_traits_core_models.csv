@@ -1,4 +1,0 @@
-"taxon","suite","metric","term","estimate","p_value","n"
-"amphibians","AUS_amphibian_traits_core","functional richness","(Intercept)",-1.03867413940385,1.22307918370455e-25,88
-"amphibians","AUS_amphibian_traits_core","functional richness","larea",0.170204532396273,0.000105131277028492,88
-"amphibians","AUS_amphibian_traits_core","functional richness","ldistance",-0.0391282522635844,0.38619365517219,88
