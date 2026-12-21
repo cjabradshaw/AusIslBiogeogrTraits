@@ -8468,10 +8468,11 @@ gbm.plot(mamtt_st.brt, variable.no=1, smooth=T, rug=T, common.scale=T, write.tit
 mam.turn.dist.noNA.j1 <- mam.turn.dist.noNA[mam.turn.dist.noNA$jacc == 1, ]
 head(mam.turn.dist.noNA.j1)
 dim(mam.turn.dist.noNA.j1)
+str(mam.turn.dist.noNA.j1)
 
 # violin plot in ggplot2 with points
 mam.turn.dist.noNA.j1.plot2 <- ggplot(mam.turn.dist.noNA.j1, aes(x=factor(1), y=BJtu)) +
-  geom_violin(fill="lightblue", color='lightblue', draw_quantiles = F) +
+  geom_violin(fill="lightblue", color='lightblue') +
   #geom_boxplot(width=0.1, position=position_dodge(0.9), outlier.shape=NA) +
   #geom_jitter() +
   ggforce::geom_sina(alpha=0.5, color="darkblue", size=1) +
@@ -8527,7 +8528,7 @@ dim(av.turn.dist.noNA.j1)
 
 # violin plot in ggplot2 with points
 av.turn.dist.noNA.j1.plot2 <- ggplot(av.turn.dist.noNA.j1, aes(x=factor(1), y=BJtu)) +
-  geom_violin(fill="pink", color='pink', draw_quantiles = F) +
+  geom_violin(fill="pink", color='pink') +
   #geom_boxplot(width=0.1, position=position_dodge(0.9), outlier.shape=NA) +
   #geom_jitter() +
   ggforce::geom_sina(alpha=0.1, color="darkred", size=1) +
@@ -8744,7 +8745,7 @@ head(mam.SRoverlap.tnest.dist.noNA01)
 which(colnames(mam.SRoverlap.tnest.dist.noNA01)=="lnestedness.sc")
 which(colnames(mam.SRoverlap.tnest.dist.noNA01)=="lBJne.sc")
 
-mam.tnest.SRnest.brt <- gbm.step(mam.SRoverlap.tnest.dist.noNA01, gbm.x = attr(mam.SRoverlap.tnest.dist.noNA01, "names")[c(19)],
+mam.tnest.SRnest.brt <- gbm.step(mam.SRoverlap.tnest.dist.noNA01, gbm.x = attr(mam.SRoverlap.tnest.dist.noNA01, "names")[c(16)],
                                  gbm.y = attr(mam.SRoverlap.tnest.dist.noNA01, "names")[14], family="gaussian", max.trees=100000,
                                  tolerance = 0.0002, learning.rate = 0.0005, bag.fraction=0.75,
                                  tree.complexity = 2, silent=F, tolerance.method = "auto")
@@ -8973,14 +8974,14 @@ av.SRnest.tnest.plot <- ggplot(av.SRoverlap.tnest.dist.noNA01, aes(x=lnestedness
 av.SRnest.tnest.plot
 
 fit.av.SRnest.tnest <- lm(lBJne.sc ~ lnestedness.sc, data=av.SRoverlap.tnest.dist.noNA01)
-summary(fit.av.SRturn.tnest)
+summary(fit.av.SRnest.tnest)
 
 ## boosted regression tree analysis
 head(av.SRoverlap.tnest.dist.noNA01)
 which(colnames(av.SRoverlap.tnest.dist.noNA01)=="lnestedness.sc")
 which(colnames(av.SRoverlap.tnest.dist.noNA01)=="lBJne.sc")
 
-av.tnest.SRnest.brt <- gbm.step(av.SRoverlap.tnest.dist.noNA01, gbm.x = attr(av.SRoverlap.tnest.dist.noNA01, "names")[c(19)],
+av.tnest.SRnest.brt <- gbm.step(av.SRoverlap.tnest.dist.noNA01, gbm.x = attr(av.SRoverlap.tnest.dist.noNA01, "names")[c(16)],
                                  gbm.y = attr(av.SRoverlap.tnest.dist.noNA01, "names")[14], family="gaussian", max.trees=100000,
                                  tolerance = 0.02, learning.rate = 0.01, bag.fraction=0.75,
                                  tree.complexity = 2, silent=F, tolerance.method = "auto")
@@ -9216,7 +9217,8 @@ summary(amph.SRnest.dist.sc.fit)
 
 
 
-
+###############################################
+###############################################
 ## other relationships
 # birds
 # scaled logit trait turnover (lBJtu.sc) vs. scaled logit species dissimilarity (ljacc.sc)
@@ -9391,6 +9393,170 @@ head(AUS_mammal_FRic_residuals)
 write.csv(AUS_mammal_FRic_residuals, "AUS_mammal_FRic_residuals.csv", row.names = FALSE)
 
 
+
+
+## reptiles and amphibians
+## these suites currently provide island-level functional indices, but not
+## pairwise trait-turnover tables; therefore only directly supported
+## richness-adjusted functional-diversity relationships are calculated here.
+run_herp_other_relationships <- function(suite, taxon, suite_name) {
+  if (is.null(suite) || is.null(suite$indices)) {
+    return(NULL)
+  }
+
+  dat <- suite$indices
+  dat <- dat[
+    is.finite(dat$fric) &
+      is.finite(dat$sp_richn) &
+      dat$sp_richn > 0 &
+      is.finite(dat$area_2) &
+      dat$area_2 > 0 &
+      is.finite(dat$distance) &
+      dat$distance > 0,
+    ,
+    drop = FALSE
+  ]
+  if (nrow(dat) < 3) {
+    warning("< 3 usable islands for ", suite_name,
+            "; other relationships skipped")
+    return(NULL)
+  }
+
+  fric_lm <- lm(log10(fric + 1e-6) ~ log10(sp_richn), data = dat)
+  dat$FRic_resid <- residuals(fric_lm)
+  dat$FRic_per_species <- dat$fric / dat$sp_richn
+
+  area_resid_lm <- lm(
+    FRic_resid ~ log10(area_2 / 1e6),
+    data = dat
+  )
+  full_lm <- lm(
+    log10(fric + 1e-6) ~
+      log10(sp_richn) +
+      log10(area_2 / 1e6) +
+      log10(distance / 1000),
+    data = dat
+  )
+  redundancy_lm <- lm(
+    FRic_per_species ~ log10(sp_richn),
+    data = dat
+  )
+
+  prefix <- paste0("AUS_", taxon, "_", suite_name)
+  write.csv(
+    dat[, c("FID", "sp_richn", "fric", "FRic_resid",
+            "FRic_per_species", "area_2", "distance")],
+    paste0(prefix, "_FRic_relationships.csv"),
+    row.names = FALSE
+  )
+  fric_plot <- ggplot(dat, aes(sp_richn, fric)) +
+    geom_point(alpha = 0.4) +
+    geom_smooth(method = "lm") +
+    theme_classic() +
+    xlab("species richness") +
+    ylab("functional richness") +
+    ggtitle(paste(taxon, suite_name, sep = " - "))
+  if (interactive()) {
+    print(fric_plot)
+  }
+  write.csv(
+    data.frame(
+      taxon = taxon,
+      suite = suite_name,
+      model = c(
+        "FRic_vs_species_richness",
+        "richness_adjusted_FRic_vs_area",
+        "FRic_vs_species_richness_area_isolation",
+        "FRic_per_species_vs_species_richness"
+      ),
+      r_squared = c(
+        summary(fric_lm)$r.squared,
+        summary(area_resid_lm)$r.squared,
+        summary(full_lm)$r.squared,
+        summary(redundancy_lm)$r.squared
+      ),
+      n = nrow(dat)
+    ),
+    paste0(prefix, "_FRic_relationship_models.csv"),
+    row.names = FALSE
+  )
+
+  list(
+    data = dat,
+    fric_plot = fric_plot,
+    fric_lm = fric_lm,
+    area_resid_lm = area_resid_lm,
+    full_lm = full_lm,
+    redundancy_lm = redundancy_lm
+  )
+}
+
+if (exists("reptile_core") && !is.null(reptile_core)) {
+  reptile_core_other_relationships <- run_herp_other_relationships(
+    reptile_core, "reptiles", "core"
+  )
+}
+if (exists("reptile_ecology") && !is.null(reptile_ecology)) {
+  reptile_ecology_other_relationships <- run_herp_other_relationships(
+    reptile_ecology, "reptiles", "ecology"
+  )
+}
+if (exists("amphibian_core") && !is.null(amphibian_core)) {
+  amphibian_core_other_relationships <- run_herp_other_relationships(
+    amphibian_core, "amphibians", "core"
+  )
+}
+if (exists("amphibian_ecology_suite") && !is.null(amphibian_ecology_suite)) {
+  amphibian_ecology_other_relationships <- run_herp_other_relationships(
+    amphibian_ecology_suite, "amphibians", "ecology"
+  )
+}
+if (exists("amphibian_morphology_suite") &&
+    !is.null(amphibian_morphology_suite)) {
+  amphibian_morphology_other_relationships <- run_herp_other_relationships(
+    amphibian_morphology_suite, "amphibians", "morphology"
+  )
+}
+
+# birds: save the same plot and relationship table alongside the herpetofaunal
+# outputs.
+av_relationship_data <- avTraitSRout[
+  is.finite(avTraitSRout$fric) &
+    is.finite(avTraitSRout$sp_richn) &
+    avTraitSRout$sp_richn > 0 &
+    is.finite(avTraitSRout$area_2.x) &
+    avTraitSRout$area_2.x > 0 &
+    is.finite(avTraitSRout$distance.x) &
+    avTraitSRout$distance.x > 0,
+  ,
+  drop = FALSE
+]
+av_relationship_data$FRic_resid <- residuals(
+  lm(log10(fric + 1e-6) ~ log10(sp_richn), data = av_relationship_data)
+)
+av_relationship_data$FRic_per_species <-
+  av_relationship_data$fric / av_relationship_data$sp_richn
+write.csv(
+  av_relationship_data[, c("FID", "sp_richn", "fric", "FRic_resid",
+                           "FRic_per_species", "area_2.x", "distance.x")],
+  "AUS_birds_FRic_relationships.csv",
+  row.names = FALSE
+)
+av_fric_relationship_plot <- ggplot(
+  av_relationship_data,
+  aes(sp_richn, fric)
+) +
+  geom_point(alpha = 0.4) +
+  geom_smooth(method = "lm") +
+  theme_classic() +
+  xlab("species richness") +
+  ylab("functional richness") +
+  ggtitle("birds")
+if (interactive()) {
+  print(av_fric_relationship_plot)
+}
+
+
 # birds
 ## trait turnover vs. absolute difference in island area
 head(av.turn.nest.AI5)
@@ -9479,6 +9645,130 @@ mam.tnest.Adiff.plot
 
 fit.mam.tnest.Adiff <- lm(lBJne.sc ~ labsarea_diff.sc, data=mam.turn.nest.AI3)
 summary(fit.mam.tnest.Adiff)
+
+## reptiles and amphibians
+run_herp_area_difference_relationships <- function(suite, taxon, suite_name) {
+  if (is.null(suite) || is.null(suite$presence) || is.null(suite$quality)) {
+    return(NULL)
+  }
+  coordinates <- suite$quality$details_fspaces$sp_pc_coord
+  presence <- suite$presence
+  n_axes <- min(3, ncol(coordinates), min(rowSums(presence)) - 1)
+  if (n_axes < 1 || nrow(presence) < 2) {
+    warning("Insufficient functional data for ", taxon, " ", suite_name,
+            " area-difference relationships.")
+    return(NULL)
+  }
+  axes <- paste0("PC", seq_len(n_axes))
+  beta <- tryCatch(
+    mFD::beta.fd.multidim(
+      sp_faxes_coord = coordinates[, axes, drop = FALSE],
+      asb_sp_occ = presence,
+      beta_family = "Jaccard",
+      details_returned = FALSE
+    ),
+    error = function(err) {
+      warning("Functional beta-diversity failed for ", taxon, " ",
+              suite_name, ": ", conditionMessage(err))
+      NULL
+    }
+  )
+  if (is.null(beta)) {
+    return(NULL)
+  }
+
+  pairwise_matrix_to_data <- function(x, value_name) {
+    pairs <- which(upper.tri(x), arr.ind = TRUE)
+    data.frame(
+      FID = as.integer(sub("^traits_", "", rownames(x)[pairs[, 1]])),
+      TargetFID = as.integer(sub("^traits_", "", colnames(x)[pairs[, 2]])),
+      value = x[pairs],
+      stringsAsFactors = FALSE
+    ) |>
+      setNames(c("FID", "TargetFID", value_name))
+  }
+  turnover <- pairwise_matrix_to_data(
+    beta$pairasb_fbd_indices$jac_turn, "BJtu"
+  )
+  nestedness <- pairwise_matrix_to_data(
+    beta$pairasb_fbd_indices$jac_nest, "BJne"
+  )
+  dat <- merge(turnover, nestedness, by = c("FID", "TargetFID"))
+  area <- ausisldatcorr[, c("FID", "area_2")]
+  names(area) <- c("FID", "area_1")
+  dat <- merge(dat, area, by = "FID", all.x = TRUE)
+  names(area) <- c("TargetFID", "area_2")
+  dat <- merge(dat, area, by = "TargetFID", all.x = TRUE)
+  dat$lBJtu <- logit(dat$BJtu)
+  dat$lBJne <- logit(dat$BJne)
+  dat$labsarea_diff <- log10(abs(dat$area_1 - dat$area_2) / 1e6)
+  dat <- dat[is.finite(dat$lBJtu) & is.finite(dat$lBJne) &
+               is.finite(dat$labsarea_diff), , drop = FALSE]
+  if (nrow(dat) < 3) {
+    warning("Fewer than three usable pairs for ", taxon, " ", suite_name,
+            " area-difference relationships.")
+    return(NULL)
+  }
+  dat$labsarea_diff.sc <- as.numeric(scale(dat$labsarea_diff))
+  dat$lBJtu.sc <- as.numeric(scale(dat$lBJtu))
+  dat$lBJne.sc <- as.numeric(scale(dat$lBJne))
+
+  turnover_plot <- ggplot(dat, aes(labsarea_diff.sc, lBJtu.sc)) +
+    geom_point() +
+    geom_smooth(method = "lm", se = TRUE, colour = "blue") +
+    xlab("scaled log10 absolute difference in island area") +
+    ylab("scaled logit trait turnover") +
+    theme_minimal()
+  nestedness_plot <- ggplot(dat, aes(labsarea_diff.sc, lBJne.sc)) +
+    geom_point() +
+    geom_smooth(method = "lm", se = TRUE, colour = "blue") +
+    xlab("scaled log10 absolute difference in island area") +
+    ylab("scaled logit trait nestedness") +
+    theme_minimal()
+  if (interactive()) {
+    print(turnover_plot)
+    print(nestedness_plot)
+  }
+
+  prefix <- paste0(taxon, "_", suite_name)
+  write.csv(dat, paste0(prefix, "_turn_nest_AIdiffs.csv"), row.names = FALSE)
+  list(
+    data = dat,
+    turnover_plot = turnover_plot,
+    nestedness_plot = nestedness_plot,
+    turnover_fit = lm(lBJtu.sc ~ labsarea_diff.sc, data = dat),
+    nestedness_fit = lm(lBJne.sc ~ labsarea_diff.sc, data = dat)
+  )
+}
+
+if (exists("reptile_core") && !is.null(reptile_core)) {
+  reptile_core_area_relationships <- run_herp_area_difference_relationships(
+    reptile_core, "reptiles", "core"
+  )
+}
+if (exists("reptile_ecology") && !is.null(reptile_ecology)) {
+  reptile_ecology_area_relationships <- run_herp_area_difference_relationships(
+    reptile_ecology, "reptiles", "ecology"
+  )
+}
+if (exists("amphibian_core") && !is.null(amphibian_core)) {
+  amphibian_core_area_relationships <- run_herp_area_difference_relationships(
+    amphibian_core, "amphibians", "core"
+  )
+}
+if (exists("amphibian_ecology_suite") && !is.null(amphibian_ecology_suite)) {
+  amphibian_ecology_area_relationships <-
+    run_herp_area_difference_relationships(
+      amphibian_ecology_suite, "amphibians", "ecology"
+    )
+}
+if (exists("amphibian_morphology_suite") &&
+    !is.null(amphibian_morphology_suite)) {
+  amphibian_morphology_area_relationships <-
+    run_herp_area_difference_relationships(
+      amphibian_morphology_suite, "amphibians", "morphology"
+    )
+}
 
 
 ## turnover/nestedness distance between islands
@@ -9638,6 +9928,7 @@ abline(latSRtot.fit, col="red", lwd=3, lty=2)
 
 ## plot island size versus latitude in ggplot2
 head(ALAge1spp_island_data_LL)
+ALAge1spp_island_data_LL$areakm2 <- ALAge1spp_island_data_LL$area_2.x/1e6
 islandA.lat.plot <- ggplot(ALAge1spp_island_data_LL, aes(x=lat, y=areakm2)) +
   geom_point() +
   scale_y_log10() +
