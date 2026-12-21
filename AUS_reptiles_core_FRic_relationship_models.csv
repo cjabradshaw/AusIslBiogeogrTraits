@@ -1,5 +1,0 @@
-"taxon","suite","model","r_squared","n"
-"reptiles","core","FRic_vs_species_richness",0.376517159051857,293
-"reptiles","core","richness_adjusted_FRic_vs_area",0.00798121818688965,293
-"reptiles","core","FRic_vs_species_richness_area_isolation",0.392387920476685,293
-"reptiles","core","FRic_per_species_vs_species_richness",0.0161800346056848,293

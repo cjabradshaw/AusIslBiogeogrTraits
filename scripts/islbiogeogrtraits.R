@@ -259,6 +259,11 @@ run_herp_trait_suite <- function(
   )
   trait_metadata$fuzzy_name[trait_metadata$trait_type == "F"] <- "functional_state"
   trait_metadata <- trait_metadata[match(names(species_traits), trait_metadata$trait_name), ]
+  write.csv(
+    trait_metadata,
+    file.path(output_dir, paste0(output_prefix, "_trait_weights.csv")),
+    row.names = FALSE
+  )
 
   presence <- table(island_species$FID, island_species$scientific)
   presence <- presence[, intersect(colnames(presence), row.names(species_traits)), drop = FALSE]
@@ -5511,7 +5516,6 @@ bird_fd_richness_null <- richness_constrained_fd_null(
 ########################################
 ## reptile and amphibian trait analyses ##
 ########################################
-setwd('/Users/brad0317/Documents/GitHub/AusIslBiogeogrTraits')
 
 ## trait values kept separate from occurrence data and not imputed
 ## ReptTraits and AmphiBIO are secondary compilations; amphibian
@@ -6878,7 +6882,7 @@ melt_correlation_matrix <- function(corr_matrix,
                                     abs_threshold = NULL,
                                     var_names = NULL) {
   
-  # Convert to matrix if it's a data frame
+  # convert to matrix if it is a data frame
   if (is.data.frame(corr_matrix)) {
     corr_matrix <- as.matrix(corr_matrix)
   }
