@@ -34,21 +34,15 @@ The workflow is implemented in dependency order in `scripts/islbiogeogrtraits.R`
 - <code>islbiogeogrtraits.R</code>: R code for all analyses
 
 ## <a href="https://github.com/cjabradshaw/AusIslBiogeogrTraits/tree/main/data">Data</a>
-### <a href="https://github.com/cjabradshaw/AusIslBiogeogrTraits/tree/main/data/gis">GIS layers</a>
-- <code>ausislavala.zip</code>: <a href="https://www.ala.org.au">Atlas of Living Australia</a> data for bird 🦅 species (shapefile). Due to Github file-size constraints, we have broken the zip file into similar-sized chunks. Combine chunks aa to ah using the following Terminal (or equivalent) command: <code>cat ausislavalazip_chunk_* > ausislavala.zip</code>. Once chunks are recombined, unzip the corresponding shapefile.
-- <code>reptislavala.zip</code>: <a href="https://www.ala.org.au">Atlas of Living Australia</a> data for reptile 🦎 species (shapefile).
-- <code>mamaislavala.zip</code>: <a href="https://www.ala.org.au">Atlas of Living Australia</a> data for mammal 🦘 species (shapefile).
-- <code>amphislavala.zip</code>: <a href="https://www.ala.org.au">Atlas of Living Australia</a> data for amphibians 🐸 species (shapefile).
-- <code>ausislands.zip</code>: Australian islands shapefile (Australian Albers Equal Area projection). Derived from the <a href="http://www.abs.gov.au/statistics/standards/australian-statistical-geography-standard-asgs-edition-3/jul2021-jun2026/access-and-downloads/digital-boundary-files">Australian Bureau of Statistics</a>.
-- <code>ausislandsAlbersGeom_corrected.zip</code>: Australian islands shapefile  (Australian Albers Equal Area projection) after removing ~ 30% of islands following criteria outlined in the main text.
-- <code>mainlandsLL.zip</code>: mainlands (Australia and surrounding continents) in lat/lon datum.
+### GIS layers
+GIS inputs are not distributed in this repository. The contents of <code>data/gis/</code>, including the island and mainland layers, ALA occurrence shapefiles, and QGIS intersection products, are excluded from Git and are available from the authors on request. These files are required for the complete ordered workflow because the QGIS intersection products provide the island-level species records used by the downstream analyses.
 
 ### <a href="https://github.com/cjabradshaw/AusIslBiogeogrTraits/tree/main/data/distance">Distance</a>
 - <code>ausIslDist2mainlAlbers.csv</code>: shortest straight-line distance of all Australian islands to mainland.
 - <code>d2ausislandscorr.csv</code>: shortest straight-line distance of processed (i.e., removing ~ 30% of islands; see main text) Australian islands to mainland.
 
 ### RDS
-Due to file-size constraints in Github, we do not provide the <code>*.rds</code> (serialised interface for single objects) files mentioned in the script. However, these files are not required to repeat the analyses because the pre-processed GIS shapefiles (<code>ausislavala.shp</code>, <code>ausislmamala.shp</code>, <code>ausislreptala.shp</code>, <code>ausislamphala.shp</code>) include the necessary information (code with *.rds files shown for understanding the workflow only).
+Due to file-size constraints in Github, the <code>*.rds</code> files mentioned in the script are also not distributed. The pre-processed GIS shapefiles required by the downstream analyses are available from the authors on request.
 
 ### <a href="https://github.com/cjabradshaw/AusIslBiogeogrTraits/tree/main/data/traits">Traits</a>
 #### Birds
@@ -63,8 +57,13 @@ Due to file-size constraints in Github, we do not provide the <code>*.rds</code>
 - <code>ReptTraits_v1-2.xlsx</code>: <em>ReptTraits</em> reptile 🦎 ecological-trait database (<a href="https://doi.org/10.1038/s41597-024-03079-5">doi:10.1038/s41597-024-03079-5</a>)
 - <code>amphibians/AmphiBIO_v1/AmphiBIO_v1.csv</code>: <em>AmphiBIO</em> amphibian 🐸 ecological traits (<a href="https://doi.org/10.1038/sdata.2017.123">doi:10.1038/sdata.2017.123</a>)
 - <code>/amphibians/amphibian traits database/</code>: amphibian 🐸 morphological measurements from the amphibian traits database (<a href="https://doi.org/10.1111/geb.13656">doi:10.1111/geb.13656</a>)
+- <code>TetrapodTraits_2.0.1.csv</code> (optional): harmonised tetrapod traits and phylogenetic predictions (<a href="https://zenodo.org/records/18926700">Zenodo 18926700</a>). Set <code>AUS_TETRAPODTRAITS_PATH</code> if the file is stored elsewhere.
 
-The script writes trait-suite coverage, unmatched species, functional-diversity indices, and a provenance table to the configured output directory. Trait suites use complete-case species only; missing values are not silently imputed. The amphibian core suite prioritises adult body size and reproductive mode; body mass is retained in the source data but excluded from this core suite because its coverage is substantially lower. Its four core columns use grouped weights: body size receives 0.5 of the distance contribution and the three reproductive indicators jointly receive 0.5 (0.1667 each), preventing reproductive strategy from receiving three times the weight of body size. Because amphibian islands are species-poor, this core suite accepts two-species islands and calculates one-dimensional FRic as the PCoA1 trait-space range, together with FDis and FNND.
+The script writes trait-suite coverage, unmatched species, functional-diversity indices, and provenance tables to the configured output directory. In addition to the core and ecology suites, it now evaluates targeted reptile life-history and environmental suites, and amphibian SVL, life-history, and seasonal-ecology suites. ReptTraits variables include elevation, climate, longevity, clutch limits, clutch frequency, egg dimensions, thermal biology, colour/pattern, pupil shape, fangs, venom, and sex-determining mechanism where coverage permits. AmphiBIO variables include seasonal activity/habitat and diet-resource fields in addition to the existing body-size, habitat, activity, and reproductive variables.
+
+When available, the in-memory <code>sq_trees_renamed</code> and <code>amph_trees_renamed</code> posterior-tree objects are used directly. Otherwise, trees can be supplied through the <code>AUS_REPTILE_PHYLOGENY</code> and <code>AUS_AMPHIBIAN_PHYLOGENY</code> environment variables. Multiple imputations cycle through the available posterior trees, preserve observed values, and write imputation provenance and summaries. The existing complete-case trait suites remain the default; set <code>AUS_USE_PHYLO_IMPUTED=1</code> to use the first completed draw for exploratory downstream analyses.
+
+Primary-literature and SPRAT values should be added through an auditable species-level table with the scientific name, accepted-name/synonym used, trait, value, source citation, extraction type, and reviewer. This prevents statutory summaries or literature-derived values from being mixed indistinguishably with database and phylogenetic predictions.
 
 Trait-index files can contain more islands than the corresponding FRic regression models. Regression models retain only islands with finite area, isolation distance, and positive functional richness; islands with undefined or zero FRic are excluded because the model uses `log10(FRic)`. The excluded FIDs and reasons are written to the suite-specific `*_model_exclusions.csv` file, and model outputs report index, model, and excluded sample sizes.
 

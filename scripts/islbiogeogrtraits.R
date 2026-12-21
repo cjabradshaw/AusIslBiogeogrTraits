@@ -19,12 +19,18 @@ library(ggpubr)
 library(gridExtra)
 library(hypervolume)
 library(mFD)
+library(purrr)
+library(readr)
 library(readxl)
 library(reshape2)
+library(rgbif)
 library(sf)
+library(stringr)
+library(stringdist)
 library(terra)
 library(tibble)
 library(tidyr)
+
 
 
 repo_start_dir <- '/Users/brad0317/Documents/GitHub/AusIslBiogeogrTraits'
@@ -94,6 +100,12 @@ normalise_trait_species <- function(x) {
   x
 }
 
+numeric_trait <- function(x) {
+  x <- trimws(as.character(x))
+  x[x %in% c("", "NA", "N/A", "na", "No", "no")] <- NA_character_
+  suppressWarnings(as.numeric(x))
+}
+
 read_reptile_trait_source <- function(path) {
   if (!file.exists(path)) {
     stop("ReptTraits file not found: ", path)
@@ -148,6 +160,326 @@ read_amphibian_trait_sources <- function(amphibian_dir) {
   )
 
   list(ecological = ecological, morphology = morphology)
+}
+
+read_optional_trait_source <- function(path, source_label) {
+  if (!nzchar(path) || !file.exists(path)) {
+    return(NULL)
+  }
+  data <- if (grepl("\\.xlsx?$", path, ignore.case = TRUE)) {
+    readxl::read_excel(path, na = c("", "NA", "N/A", "na"))
+  } else {
+    read.csv(
+      path,
+      na.strings = c("", "NA", "N/A", "na"),
+      check.names = FALSE,
+      stringsAsFactors = FALSE
+    )
+  }
+  name_column <- intersect(
+    c("scientific", "Scientific.Name", "Scientific name", "Species"),
+    names(data)
+  )[1]
+  if (is.na(name_column)) {
+    stop("No scientific-name column found in optional trait source: ", path)
+  }
+  data$scientific <- normalise_trait_species(data[[name_column]])
+  data$record_source <- source_label
+  data$value_source <- "optional external compilation"
+  data
+}
+
+standardise_tetrapod_traits <- function(data) {
+  if (is.null(data)) {
+    return(NULL)
+  }
+  key <- tolower(gsub("[^a-z0-9]", "", names(data)))
+  get_column <- function(candidates) {
+    index <- match(candidates, key)
+    index <- index[!is.na(index)][1]
+    if (is.na(index)) NA_character_ else names(data)[index]
+  }
+  body_mass <- get_column(c("bodymass", "mass", "bodymassg"))
+  body_size <- get_column(c("bodysize", "bodylength", "bodylengthmm"))
+  output <- data.frame(scientific = data$scientific)
+  if (!is.na(body_mass)) {
+    output$log_body_mass <- log(as.numeric(data[[body_mass]]))
+  }
+  if (!is.na(body_size)) {
+    output$log_body_size <- log(as.numeric(data[[body_size]]))
+  }
+  output
+}
+
+overlay_trait_source <- function(base, extra) {
+  if (is.null(extra)) {
+    return(base)
+  }
+  extra <- extra |>
+    dplyr::filter(!is.na(scientific), scientific != "") |>
+    dplyr::distinct(scientific, .keep_all = TRUE)
+  common <- intersect(
+    setdiff(names(extra), c("scientific", "record_source", "value_source")),
+    names(base)
+  )
+  matches <- match(base$scientific, extra$scientific)
+  for (column in common) {
+    missing <- is.na(base[[column]])
+    if (is.character(base[[column]])) {
+      missing <- missing | trimws(base[[column]]) == ""
+    }
+    base[[column]][missing] <- extra[[column]][matches[missing]]
+  }
+  base
+}
+
+read_phylogeny <- function(path, taxon) {
+  if (!nzchar(path) || !file.exists(path)) {
+    return(NULL)
+  }
+  tree <- ape::read.tree(path)
+  trees <- if (
+    inherits(tree, "multiPhylo") ||
+      (is.list(tree) &&
+       length(tree) > 0 &&
+       all(vapply(tree, inherits, logical(1), what = "phylo")))
+  ) {
+    tree
+  } else {
+    list(tree)
+  }
+  trees <- lapply(trees, function(x) {
+    if (is.null(x$tip.label) || anyDuplicated(x$tip.label)) {
+      stop("The ", taxon, " phylogeny must have unique tip labels.")
+    }
+    x$tip.label <- normalise_trait_species(x$tip.label)
+    x
+  })
+  class(trees) <- "multiPhylo"
+  attr(trees, "source_path") <- path
+  trees
+}
+
+phylogenetic_impute_traits <- function(
+    trait_data,
+    tree,
+    taxon,
+    continuous_traits,
+    binary_traits = character(),
+    categorical_groups = list(),
+    n_imputations = 20,
+    output_dir,
+    output_prefix,
+    seed = 20261215
+) {
+  if (is.null(tree)) {
+    return(NULL)
+  }
+  if (!"scientific" %in% names(trait_data)) {
+    stop("trait_data must contain scientific.")
+  }
+  trait_data <- trait_data |>
+    dplyr::filter(!is.na(scientific), scientific != "") |>
+    dplyr::distinct(scientific, .keep_all = TRUE)
+  trait_data <- as.data.frame(trait_data, stringsAsFactors = FALSE)
+  trees <- if (
+    inherits(tree, "multiPhylo") ||
+      (is.list(tree) &&
+       length(tree) > 0 &&
+       all(vapply(tree, inherits, logical(1), what = "phylo")))
+  ) {
+    tree
+  } else {
+    list(tree)
+  }
+  trees <- lapply(trees, function(x) {
+    x$tip.label <- normalise_trait_species(x$tip.label)
+    x
+  })
+  reference_tree <- trees[[1]]
+  matched_species <- intersect(reference_tree$tip.label, trait_data$scientific)
+  if (length(matched_species) < 3) {
+    stop("Fewer than three ", taxon, " species match the phylogeny.")
+  }
+  trees <- lapply(trees, function(x) {
+    ape::keep.tip(x, intersect(x$tip.label, matched_species))
+  })
+  trait_data <- trait_data[match(matched_species, trait_data$scientific), ,
+                           drop = FALSE]
+  reference_tree <- trees[[1]]
+  row.names(trait_data) <- trait_data$scientific
+
+  model_columns <- unique(c(continuous_traits, binary_traits,
+                             unlist(categorical_groups, use.names = FALSE)))
+  model_columns <- intersect(model_columns, names(trait_data))
+  if (length(model_columns) == 0) {
+    stop("No requested traits are present for ", taxon, ".")
+  }
+  observed <- trait_data[, model_columns, drop = FALSE]
+  observed[] <- lapply(observed, function(x) suppressWarnings(as.numeric(x)))
+
+  fit_phylo <- function(columns, phylo_distance) {
+    complete_columns <- columns[
+      vapply(observed[, columns, drop = FALSE],
+             function(x) sum(is.finite(x)) >= 2,
+             logical(1))
+    ]
+    if (length(complete_columns) == 0) {
+      return(NULL)
+    }
+    predicted <- variance <- matrix(
+      NA_real_,
+      nrow = nrow(observed),
+      ncol = length(complete_columns),
+      dimnames = list(row.names(observed), complete_columns)
+    )
+    for (column in complete_columns) {
+      values <- observed[[column]]
+      tree_species <- intersect(row.names(observed), row.names(phylo_distance))
+      known <- which(is.finite(values) &
+                       row.names(observed) %in% tree_species)
+      for (i in seq_len(nrow(observed))) {
+        if (!row.names(observed)[i] %in% tree_species) {
+          next
+        }
+        if (is.finite(values[i])) {
+          predicted[i, column] <- values[i]
+          variance[i, column] <- 0
+          next
+        }
+        distances <- phylo_distance[row.names(observed)[i],
+                                    row.names(observed)[known]]
+        scale <- median(distances[is.finite(distances) & distances > 0])
+        if (!is.finite(scale) || scale <= 0) {
+          scale <- 1
+        }
+        weights <- exp(-distances / scale)
+        weights <- weights / sum(weights)
+        predicted[i, column] <- sum(weights * values[known])
+        variance[i, column] <- sum(
+          weights * (values[known] - predicted[i, column])^2
+        )
+      }
+    }
+    list(columns = complete_columns, mean = predicted, variance = variance)
+  }
+
+  set.seed(seed)
+  imputations <- lapply(seq_len(n_imputations), function(imputation) {
+    tree_index <- ((imputation - 1) %% length(trees)) + 1
+    phylo_distance <- ape::cophenetic.phylo(trees[[tree_index]])
+    continuous_fit <- fit_phylo(continuous_traits, phylo_distance)
+    binary_fit <- fit_phylo(binary_traits, phylo_distance)
+    categorical_fits <- lapply(
+      categorical_groups,
+      fit_phylo,
+      phylo_distance = phylo_distance
+    )
+    completed <- as.data.frame(trait_data, stringsAsFactors = FALSE)
+    provenance <- data.frame(
+      scientific = row.names(observed),
+      taxon = taxon,
+      imputation = imputation,
+      stringsAsFactors = FALSE
+    )
+    for (column in model_columns) {
+      provenance[[paste0(column, "_imputed")]] <- FALSE
+    }
+
+    apply_fit <- function(fit, columns, categorical = FALSE) {
+      if (is.null(fit)) {
+        return()
+      }
+      for (column in intersect(columns, fit$columns)) {
+        missing <- (is.na(observed[[column]]) |
+                      !is.finite(as.numeric(observed[[column]]))) &
+          is.finite(fit$mean[, column])
+        if (!any(missing)) {
+          next
+        }
+        means <- fit$mean[, column]
+        variances <- pmax(fit$variance[, column], 0)
+        draws <- rnorm(sum(missing), means[missing],
+                       sqrt(variances[missing]))
+        if (categorical) {
+          draws <- pmin(1, pmax(0, draws))
+        }
+        completed[[column]] <<- replace(completed[[column]], missing, draws)
+        provenance[[paste0(column, "_imputed")]] <<- replace(
+          provenance[[paste0(column, "_imputed")]],
+          missing,
+          TRUE
+        )
+      }
+    }
+
+    apply_fit(continuous_fit, continuous_traits)
+    apply_fit(binary_fit, binary_traits, categorical = TRUE)
+
+    for (group_name in names(categorical_groups)) {
+      group <- intersect(categorical_groups[[group_name]], model_columns)
+      fit <- categorical_fits[[group_name]]
+      if (is.null(fit) || length(group) == 0) {
+        next
+      }
+      probabilities <- vapply(group, function(column) {
+        pmin(1, pmax(0, fit$mean[, column]))
+      }, numeric(nrow(observed)))
+      colnames(probabilities) <- group
+      for (i in seq_len(nrow(observed))) {
+        if (all(is.finite(unlist(observed[i, group])))) {
+          next
+        }
+        probabilities[i, ] <- probabilities[i, ] /
+          sum(probabilities[i, ])
+        if (!all(is.finite(probabilities[i, ])) ||
+            sum(probabilities[i, ]) <= 0) {
+          probabilities[i, ] <- rep(1 / length(group), length(group))
+        }
+        selected <- sample(group, size = 1, prob = probabilities[i, ])
+        completed[i, group] <- 0
+        completed[i, selected] <- 1
+        provenance[i, paste0(group, "_imputed")] <- TRUE
+      }
+    }
+
+    completed$imputation <- imputation
+    completed$tree_index <- tree_index
+    completed$trait_provenance <- apply(
+      provenance[, grep("_imputed$", names(provenance)), drop = FALSE],
+      1,
+      function(x) paste(names(x)[x], collapse = ";")
+    )
+    list(traits = completed, provenance = provenance)
+  })
+
+  dir.create(output_dir, recursive = TRUE, showWarnings = FALSE)
+  saveRDS(
+    imputations,
+    file.path(output_dir, paste0(output_prefix, "_multiple_imputations.rds"))
+  )
+  write.csv(
+    do.call(rbind, lapply(imputations, `[[`, "provenance")),
+    file.path(output_dir, paste0(output_prefix, "_imputation_provenance.csv")),
+    row.names = FALSE
+  )
+  write.csv(
+    data.frame(
+      taxon = taxon,
+      tree_species_n = length(reference_tree$tip.label),
+      trait_species_n = nrow(trait_data),
+      n_imputations = n_imputations,
+      n_trees = length(trees),
+      tree_path = if (is.null(attr(tree, "source_path"))) {
+        NA_character_
+      } else {
+        attr(tree, "source_path")
+      }
+    ),
+    file.path(output_dir, paste0(output_prefix, "_imputation_summary.csv")),
+    row.names = FALSE
+  )
+  imputations
 }
 
 run_herp_trait_suite <- function(
@@ -5517,9 +5849,1152 @@ bird_fd_richness_null <- richness_constrained_fd_null(
 ## reptile and amphibian trait analyses ##
 ########################################
 
+## phylogeny taxon matching
+
+# ============================================================
+# VERTLIFE TAXONOMIC MATCHING AND PHYLOGENY
+# ============================================================
+
+##################
+# reptiles
+# input files
+vertlife_squam <- read_csv(
+  paste(repo_start_dir, "/data/phylogeny/squamata/squamata_names.csv", sep=""),
+  show_col_types = FALSE
+)
+
+rep_spp <- as_tibble(reptile_island_species[,c("scientific")])
+colnames(rep_spp) <- "scientific"
+
+# output directory
+out_dir <- paste(repo_start_dir, "/data/phylogeny/squamata", sep="")
+
+# standardise names
+clean_name <- function(x) {
+  x |>
+    str_replace_all("_", " ") |>
+    str_squish()
+}
+
+rep_spp <- rep_spp |>
+  mutate(
+    original_name = scientific,
+    clean_name = clean_name(scientific)
+  ) |>
+  distinct(clean_name, .keep_all = TRUE)
+
+vertlife_squam <- vertlife_squam |>
+  mutate(
+    vertlife_name = scientific,
+    clean_name = clean_name(scientific)
+  ) |>
+  distinct(clean_name, .keep_all = TRUE)
+
+# 1. exact matches
+exact <- rep_spp |>
+  left_join(
+    vertlife_squam |> select(vertlife_name, clean_name),
+    by = "clean_name"
+  ) |>
+  mutate(
+    match_type = if_else(
+      !is.na(vertlife_name),
+      "exact",
+      "unmatched"
+    )
+  )
+
+# 2. GBIF taxonomic resolution for unmatched species
+unmatched <- exact |>
+  filter(is.na(vertlife_name))
+
+# use legacy GBIF Backbone for numeric taxon keys
+gbif_checklist <- "d7dddbf4-2cf0-4f39-9b2a-bb099caae36c"
+
+# helper for extracting columns safely
+get_value <- function(x, column) {
+  if (!column %in% names(x) || nrow(x) == 0)
+    return(NA)
+  x[[column]][1]
+}
+
+resolve_gbif <- function(name) {
+  
+  tryCatch({
+    
+    result <- rgbif::name_backbone(
+      name = name,
+      kingdom = "Animalia",
+      class = "Reptilia",
+      rank = "SPECIES",
+      strict = TRUE,
+      checklistKey = gbif_checklist
+    )
+    
+    if (nrow(result) == 0)
+      stop("No GBIF match")
+    
+    match_type <- as.character(
+      get_value(result, "matchType")
+    )
+    
+    rank <- as.character(
+      get_value(result, "rank")
+    )
+    
+    if (is.na(match_type) ||
+        match_type %in% c("NONE", "HIGHERRANK") ||
+        is.na(rank) ||
+        rank != "SPECIES") {
+      stop("No species-level GBIF match")
+    }
+    
+    accepted_name <- get_value(result, "canonicalName")
+    
+    if (is.na(accepted_name))
+      accepted_name <- get_value(result, "scientificName")
+    
+    # prefer the accepted taxon key
+    accepted_key <- get_value(result, "acceptedUsageKey")
+    
+    if (is.na(accepted_key))
+      accepted_key <- get_value(result, "usageKey")
+    
+    tibble(
+      original_name = name,
+      accepted_name = clean_name(accepted_name),
+      gbif_key = as.character(accepted_key),
+      gbif_confidence = as.numeric(
+        get_value(result, "confidence")
+      ),
+      gbif_match_type = match_type
+    )
+    
+  }, error = function(e) {
+    
+    tibble(
+      original_name = name,
+      accepted_name = NA_character_,
+      gbif_key = NA_character_,
+      gbif_confidence = NA_real_,
+      gbif_match_type = "UNRESOLVED"
+    )
+    
+  })
+}
+
+# query GBIF once per unmatched species
+gbif_results <- map_dfr(
+  unmatched$clean_name,
+  function(x) {
+    result <- resolve_gbif(x)
+    Sys.sleep(0.2)
+    result
+  }
+)
+
+# 3. match GBIF accepted names to VertLife
+gbif_matches <- gbif_results |>
+  mutate(
+    accepted_clean = clean_name(accepted_name)
+  ) |>
+  left_join(
+    vertlife_squam |>
+      select(
+        accepted_clean = clean_name,
+        vertlife_name
+      ),
+    by = "accepted_clean"
+  ) |>
+  filter(!is.na(vertlife_name)) |>
+  transmute(
+    original_name,
+    vertlife_name,
+    match_type = "gbif_accepted",
+    gbif_confidence,
+    gbif_match_type
+  )
+
+# 4. retrieve synonyms for remaining unmatched species
+still_unmatched <- gbif_results |>
+  filter(
+    !original_name %in% gbif_matches$original_name,
+    !is.na(gbif_key)
+  )
+
+get_synonyms <- function(key, original_name) {
+  
+  tryCatch({
+    
+    result <- rgbif::name_usage(
+      key = key,
+      data = "synonyms"
+    )
+    
+    if (is.null(result$data) ||
+        nrow(result$data) == 0)
+      return(tibble())
+    
+    result$data |>
+      transmute(
+        original_name = original_name,
+        synonym = clean_name(
+          if ("canonicalName" %in% names(result$data))
+            canonicalName
+          else
+            scientificName
+        )
+      ) |>
+      filter(!is.na(synonym))
+    
+  }, error = function(e) tibble())
+}
+
+synonym_results <- map2_dfr(
+  still_unmatched$gbif_key,
+  still_unmatched$original_name,
+  function(key, name) {
+    result <- get_synonyms(key, name)
+    Sys.sleep(0.2)
+    result
+  }
+)
+
+synonym_matches <- synonym_results |>
+  inner_join(
+    vertlife_squam |>
+      select(
+        synonym = clean_name,
+        vertlife_name
+      ),
+    by = "synonym"
+  ) |>
+  transmute(
+    original_name,
+    vertlife_name,
+    match_type = "gbif_synonym"
+  ) |>
+  distinct()
+
+# 5. combine exact, accepted-name and synonym matches
+exact_matches <- exact |>
+  filter(match_type == "exact") |>
+  transmute(
+    original_name,
+    vertlife_name,
+    match_type
+  )
+
+all_matches <- bind_rows(
+  exact_matches,
+  gbif_matches |>
+    select(original_name, vertlife_name, match_type),
+  synonym_matches
+) |>
+  distinct()
+
+# identify ambiguous matches
+match_summary <- all_matches |>
+  group_by(original_name) |>
+  mutate(
+    n_candidates = n_distinct(vertlife_name)
+  ) |>
+  ungroup()
+
+ambiguous <- match_summary |>
+  filter(n_candidates > 1)
+
+# exact matches are automatically confirmed
+confirmed <- match_summary |>
+  filter(
+    n_candidates == 1,
+    match_type == "exact"
+  ) |>
+  distinct(original_name, .keep_all = TRUE)
+
+# synonym-derived matches require review
+synonym_review <- match_summary |>
+  filter(
+    n_candidates == 1,
+    match_type != "exact"
+  ) |>
+  distinct()
+
+# 6. fuzzy matching for species without taxonomic matches
+unmatched <- rep_spp |>
+  filter(
+    !clean_name %in% all_matches$original_name
+  )
+
+suggest_match <- function(name, candidates) {
+  
+  if (length(candidates) == 0) {
+    return(tibble(
+      suggested_name = NA_character_,
+      distance = NA_real_
+    ))
+  }
+  
+  distances <- stringdist(
+    name,
+    candidates,
+    method = "jw"
+  )
+  
+  best <- which.min(distances)
+  
+  tibble(
+    suggested_name = candidates[best],
+    distance = distances[best]
+  )
+}
+
+suggestions <- bind_rows(
+  lapply(
+    unmatched$clean_name,
+    suggest_match,
+    candidates = vertlife_squam$clean_name
+  )
+)
+
+review <- bind_cols(
+  unmatched,
+  suggestions
+) |>
+  mutate(
+    match_quality = case_when(
+      is.na(distance) ~ "unresolved",
+      distance < 0.05 ~ "high",
+      distance < 0.10 ~ "moderate",
+      TRUE ~ "low"
+    )
+  )
+
+# 7. export results
+write_csv(
+  confirmed,
+  paste(out_dir, "/vertlife_matched.csv", sep="")
+)
+
+write_csv(
+  synonym_review,
+  paste(out_dir, "/vertlife_synonym_review.csv", sep="")
+)
+
+write_csv(
+  ambiguous,
+  paste(out_dir, "/vertlife_ambiguous.csv", sep="")
+)
+
+write_csv(
+  review,
+  paste(out_dir, "/vertlife_review.csv", sep="")
+)
+
+write_csv(
+  gbif_results,
+  paste(out_dir, "/vertlife_gbif_resolution.csv", sep="")
+)
+
+# 8. create VertLife submission list
+submission <- confirmed |>
+  pull(vertlife_name) |>
+  unique()
+
+write_lines(
+  submission,
+  paste(out_dir, "/vertlife_species_for_submission.txt", sep="")
+)
+
+# summary
+cat("species:", nrow(rep_spp), "\n")
+
+cat("exact matches:",
+    nrow(confirmed), "\n")
+
+cat("GBIF accepted-name candidates:",
+    nrow(gbif_matches), "\n")
+
+cat("GBIF synonym candidates:",
+    nrow(synonym_matches), "\n")
+
+cat("ambiguous matches:",
+    n_distinct(ambiguous$original_name), "\n")
+
+cat("synonym matches requiring review:",
+    n_distinct(synonym_review$original_name), "\n")
+
+cat("unmatched species requiring review:",
+    nrow(review), "\n")
+
+cat("VertLife submission species:",
+    length(submission), "\n")
+
+# create taxonomic crosswalk
+crosswalk <- bind_rows(
+  confirmed |>
+    transmute(
+      original_name,
+      vertlife_name,
+      match_type,
+      verified = TRUE
+    ),
+  
+  synonym_review |>
+    transmute(
+      original_name,
+      vertlife_name,
+      match_type,
+      verified = FALSE
+    ),
+  
+  ambiguous |>
+    transmute(
+      original_name,
+      vertlife_name,
+      match_type,
+      verified = FALSE
+    ),
+  
+  review |>
+    transmute(
+      original_name,
+      vertlife_name = NA_character_,
+      match_type = "unresolved",
+      verified = FALSE
+    )
+) |>
+  distinct()
+
+write_csv(
+  crosswalk,
+  paste(
+    repo_start_dir,
+    "/data/phylogeny/squamata/vertlife_taxonomic_crosswalk.csv",
+    sep = ""
+  )
+)
+
+## after manually checking ambiguous matches & synonym matches requiring review
+## in vertlife_taxonomic_crosswalk.csv
+## e.g.,  original_name	        vertlife_name         match_type      verified
+##        Pseudechis collettii  Pseudechis colletti	  gbif_accepted	  TRUE
+
+# automatically generate VertLife submission list
+crosswalk <- read_csv(
+  paste(
+    repo_start_dir,
+    "/data/phylogeny/squamata/vertlife_taxonomic_crosswalk.csv",
+    sep = ""
+  ),
+  show_col_types = FALSE
+)
+
+submission <- crosswalk |>
+  filter(
+    verified,
+    !is.na(vertlife_name)
+  ) |>
+  pull(vertlife_name) |>
+  unique()
+
+write_lines(
+  submission,
+  paste(
+    repo_start_dir,
+    "/data/phylogeny/squamata/vertlife_species_for_submission.txt",
+    sep = ""
+  )
+)
+
+cat("species ready for VertLife:", length(submission), "\n")
+
+
+## after downloading VertLife trees ...
+sq_trees <- read.tree(
+  paste(
+    repo_start_dir,
+    "/data/phylogeny/squamata/trees/squam_shl_new_Posterior_9755.10000.trees",
+    sep = ""
+  )
+)
+
+# map from VertLife names to original names
+name_map <- crosswalk |>
+  filter(verified) |>
+  mutate(
+    vertlife_tip = gsub(" ", "_", vertlife_name),
+    original_tip = gsub(" ", "_", original_name)
+  ) |>
+  select(vertlife_tip, original_tip)
+
+# rename tips
+rename_tips <- function(sq_trees, name_map) {
+  
+  idx <- match(
+    sq_trees$tip.label,
+    name_map$vertlife_tip
+  )
+  
+  matched <- !is.na(idx)
+  
+  sq_trees$tip.label[matched] <-
+    name_map$original_tip[idx[matched]]
+  
+  sq_trees
+}
+
+sq_trees_renamed <- lapply(
+  sq_trees,
+  rename_tips,
+  name_map = name_map
+)
+
+stopifnot(
+  all(vapply(
+    sq_trees_renamed,
+    function(x) !anyDuplicated(x$tip.label),
+    logical(1)
+  ))
+)
+
+#######################
+# amphibians
+# input files
+vertlife_amph <- read_csv(
+  paste(repo_start_dir,
+        "/data/phylogeny/amphibia/amphibia_names.csv",
+        sep = ""),
+  show_col_types = FALSE
+)
+
+names(vertlife_amph)
+head(vertlife_amph)
+
+vertlife_amph <- vertlife_amph |>
+  rename(scientific = 'Scientific Name')
+
+amph_spp <- as_tibble(amphibian_island_species[,c("scientific")])
+colnames(amph_spp) <- "scientific"
+
+
+# output directory
+out_dir <- paste(repo_start_dir, "/data/phylogeny/amphibia", sep="")
+
+# standardise names
+clean_name <- function(x) {
+  x |>
+    str_replace_all("_", " ") |>
+    str_squish()
+}
+
+amph_spp <- amph_spp |>
+  mutate(
+    original_name = scientific,
+    clean_name = clean_name(scientific)
+  ) |>
+  distinct(clean_name, .keep_all = TRUE)
+
+vertlife_amph <- vertlife_amph |>
+  mutate(
+    vertlife_name = scientific,
+    clean_name = clean_name(scientific)
+  ) |>
+  distinct(clean_name, .keep_all = TRUE)
+
+# ------------------------------------------------------------
+# 1. exact matches
+# ------------------------------------------------------------
+
+exact <- amph_spp |>
+  left_join(
+    vertlife_amph |> select(vertlife_name, clean_name),
+    by = "clean_name"
+  ) |>
+  mutate(
+    match_type = if_else(
+      !is.na(vertlife_name),
+      "exact",
+      "unmatched"
+    )
+  )
+
+# ------------------------------------------------------------
+# 2. GBIF taxonomic resolution for unmatched species
+# ------------------------------------------------------------
+
+unmatched <- exact |>
+  filter(is.na(vertlife_name))
+
+# use legacy GBIF Backbone for numeric taxon keys
+gbif_checklist <- "d7dddbf4-2cf0-4f39-9b2a-bb099caae36c"
+
+# helper for extracting columns safely
+get_value <- function(x, column) {
+  if (!column %in% names(x) || nrow(x) == 0)
+    return(NA)
+  
+  x[[column]][1]
+}
+
+resolve_gbif <- function(name) {
+  
+  tryCatch({
+    
+    result <- rgbif::name_backbone(
+      name = name,
+      kingdom = "Animalia",
+      class = "Amphibia",
+      rank = "SPECIES",
+      strict = TRUE,
+      checklistKey = gbif_checklist
+    )
+    
+    if (nrow(result) == 0)
+      stop("No GBIF match")
+    
+    match_type <- as.character(
+      get_value(result, "matchType")
+    )
+    
+    rank <- as.character(
+      get_value(result, "rank")
+    )
+    
+    if (is.na(match_type) ||
+        match_type %in% c("NONE", "HIGHERRANK") ||
+        is.na(rank) ||
+        rank != "SPECIES") {
+      stop("No species-level GBIF match")
+    }
+    
+    accepted_name <- get_value(result, "canonicalName")
+    
+    if (is.na(accepted_name))
+      accepted_name <- get_value(result, "scientificName")
+    
+    # prefer the accepted taxon key
+    accepted_key <- get_value(result, "acceptedUsageKey")
+    
+    if (is.na(accepted_key))
+      accepted_key <- get_value(result, "usageKey")
+    
+    tibble(
+      original_name = name,
+      accepted_name = clean_name(accepted_name),
+      gbif_key = as.character(accepted_key),
+      gbif_confidence = as.numeric(
+        get_value(result, "confidence")
+      ),
+      gbif_match_type = match_type
+    )
+    
+  }, error = function(e) {
+    
+    tibble(
+      original_name = name,
+      accepted_name = NA_character_,
+      gbif_key = NA_character_,
+      gbif_confidence = NA_real_,
+      gbif_match_type = "UNRESOLVED"
+    )
+    
+  })
+}
+
+# query GBIF once per unmatched species
+gbif_results <- map_dfr(
+  unmatched$clean_name,
+  function(x) {
+    result <- resolve_gbif(x)
+    Sys.sleep(0.2)
+    result
+  }
+)
+
+# ------------------------------------------------------------
+# 3. match GBIF accepted names to VertLife
+# ------------------------------------------------------------
+
+gbif_matches <- gbif_results |>
+  mutate(
+    accepted_clean = clean_name(accepted_name)
+  ) |>
+  left_join(
+    vertlife_amph |>
+      select(
+        accepted_clean = clean_name,
+        vertlife_name
+      ),
+    by = "accepted_clean"
+  ) |>
+  filter(!is.na(vertlife_name)) |>
+  transmute(
+    original_name,
+    vertlife_name,
+    match_type = "gbif_accepted",
+    gbif_confidence,
+    gbif_match_type
+  )
+
+# ------------------------------------------------------------
+# 4. retrieve synonyms for remaining unmatched species
+# ------------------------------------------------------------
+
+still_unmatched <- gbif_results |>
+  filter(
+    !original_name %in% gbif_matches$original_name,
+    !is.na(gbif_key)
+  )
+
+get_synonyms <- function(key, original_name) {
+  
+  tryCatch({
+    
+    result <- rgbif::name_usage(
+      key = key,
+      data = "synonyms"
+    )
+    
+    if (is.null(result$data) ||
+        nrow(result$data) == 0)
+      return(tibble())
+    
+    result$data |>
+      transmute(
+        original_name = original_name,
+        synonym = clean_name(
+          if ("canonicalName" %in% names(result$data))
+            canonicalName
+          else
+            scientificName
+        )
+      ) |>
+      filter(!is.na(synonym))
+    
+  }, error = function(e) tibble())
+}
+
+synonym_results <- map2_dfr(
+  still_unmatched$gbif_key,
+  still_unmatched$original_name,
+  function(key, name) {
+    result <- get_synonyms(key, name)
+    Sys.sleep(0.2)
+    result
+  }
+)
+
+synonym_matches <- synonym_results |>
+  inner_join(
+    vertlife_amph |>
+      select(
+        synonym = clean_name,
+        vertlife_name
+      ),
+    by = "synonym"
+  ) |>
+  transmute(
+    original_name,
+    vertlife_name,
+    match_type = "gbif_synonym"
+  ) |>
+  distinct()
+
+# ------------------------------------------------------------
+# 5. combine exact, accepted-name and synonym matches
+# ------------------------------------------------------------
+
+exact_matches <- exact |>
+  filter(match_type == "exact") |>
+  transmute(
+    original_name,
+    vertlife_name,
+    match_type
+  )
+
+all_matches <- bind_rows(
+  exact_matches,
+  gbif_matches |>
+    select(original_name, vertlife_name, match_type),
+  synonym_matches
+) |>
+  distinct()
+
+# identify ambiguous matches
+match_summary <- all_matches |>
+  group_by(original_name) |>
+  mutate(
+    n_candidates = n_distinct(vertlife_name)
+  ) |>
+  ungroup()
+
+ambiguous <- match_summary |>
+  filter(n_candidates > 1)
+
+# exact matches are automatically confirmed
+confirmed <- match_summary |>
+  filter(
+    n_candidates == 1,
+    match_type == "exact"
+  ) |>
+  distinct(original_name, .keep_all = TRUE)
+
+# synonym-derived matches require review
+synonym_review <- match_summary |>
+  filter(
+    n_candidates == 1,
+    match_type != "exact"
+  ) |>
+  distinct()
+
+# ------------------------------------------------------------
+# 6. fuzzy matching for species without taxonomic matches
+# ------------------------------------------------------------
+
+unmatched <- amph_spp |>
+  filter(
+    !clean_name %in% all_matches$original_name
+  )
+
+suggest_match <- function(name, candidates) {
+  
+  if (length(candidates) == 0) {
+    return(tibble(
+      suggested_name = NA_character_,
+      distance = NA_real_
+    ))
+  }
+  
+  distances <- stringdist(
+    name,
+    candidates,
+    method = "jw"
+  )
+  
+  best <- which.min(distances)
+  
+  tibble(
+    suggested_name = candidates[best],
+    distance = distances[best]
+  )
+}
+
+suggestions <- bind_rows(
+  lapply(
+    unmatched$clean_name,
+    suggest_match,
+    candidates = vertlife_amph$clean_name
+  )
+)
+
+review <- bind_cols(
+  unmatched,
+  suggestions
+) |>
+  mutate(
+    match_quality = case_when(
+      is.na(distance) ~ "unresolved",
+      distance < 0.05 ~ "high",
+      distance < 0.10 ~ "moderate",
+      TRUE ~ "low"
+    )
+  )
+
+# ------------------------------------------------------------
+# 7. export results
+# ------------------------------------------------------------
+
+write_csv(
+  confirmed,
+  paste(out_dir, "/vertlife_matched.csv", sep="")
+)
+
+write_csv(
+  synonym_review,
+  paste(out_dir, "/vertlife_synonym_review.csv", sep="")
+)
+
+write_csv(
+  ambiguous,
+  paste(out_dir, "/vertlife_ambiguous.csv", sep="")
+)
+
+write_csv(
+  review,
+  paste(out_dir, "/vertlife_review.csv", sep="")
+)
+
+write_csv(
+  gbif_results,
+  paste(out_dir, "/vertlife_gbif_resolution.csv", sep="")
+)
+
+# ------------------------------------------------------------
+# 8. create initial VertLife submission list
+# ------------------------------------------------------------
+
+submission <- confirmed |>
+  pull(vertlife_name) |>
+  unique()
+
+write_lines(
+  submission,
+  paste(out_dir, "/vertlife_species_for_submission.txt", sep="")
+)
+
+# summary
+cat("species:", nrow(amph_spp), "\n")
+
+cat("exact matches:",
+    nrow(confirmed), "\n")
+
+cat("GBIF accepted-name candidates:",
+    nrow(gbif_matches), "\n")
+
+cat("GBIF synonym candidates:",
+    nrow(synonym_matches), "\n")
+
+cat("ambiguous matches:",
+    n_distinct(ambiguous$original_name), "\n")
+
+cat("synonym matches requiring review:",
+    n_distinct(synonym_review$original_name), "\n")
+
+cat("unmatched species requiring review:",
+    nrow(review), "\n")
+
+cat("VertLife submission species:",
+    length(submission), "\n")
+
+# ------------------------------------------------------------
+# 9. create taxonomic crosswalk
+# ------------------------------------------------------------
+
+crosswalk_file <- paste(
+  repo_start_dir,
+  "/data/phylogeny/amphibia/vertlife_taxonomic_crosswalk.csv",
+  sep = ""
+)
+
+crosswalk <- bind_rows(
+  confirmed |>
+    transmute(
+      original_name,
+      vertlife_name,
+      match_type,
+      verified = TRUE
+    ),
+  
+  synonym_review |>
+    transmute(
+      original_name,
+      vertlife_name,
+      match_type,
+      verified = FALSE
+    ),
+  
+  ambiguous |>
+    transmute(
+      original_name,
+      vertlife_name,
+      match_type,
+      verified = FALSE
+    ),
+  
+  review |>
+    transmute(
+      original_name,
+      vertlife_name = NA_character_,
+      match_type = "unresolved",
+      verified = FALSE
+    )
+) |>
+  distinct()
+
+# do not overwrite manually verified decisions
+if (!file.exists(crosswalk_file)) {
+  
+  write_csv(
+    crosswalk,
+    crosswalk_file
+  )
+  
+  cat("created amphibian taxonomic crosswalk\n")
+  
+} else {
+  
+  cat("existing amphibian crosswalk preserved\n")
+  
+}
+
+# ============================================================
+# AFTER MANUALLY VERIFYING TAXONOMIC MATCHES
+# ============================================================
+
+# edit vertlife_taxonomic_crosswalk.csv:
+#
+# original_name       vertlife_name        match_type       verified
+# Original species    VertLife species     gbif_synonym     TRUE
+#
+# remove incorrect candidate rows.
+# retain one verified VertLife name per original species.
+
+crosswalk <- read_csv(
+  crosswalk_file,
+  show_col_types = FALSE
+)
+
+# check for multiple verified matches per original species
+duplicate_original <- crosswalk |>
+  filter(verified) |>
+  count(original_name) |>
+  filter(n > 1)
+
+if (nrow(duplicate_original) > 0) {
+  stop("multiple verified VertLife matches for an original species")
+}
+
+# check for multiple original species assigned to one VertLife tip
+duplicate_vertlife <- crosswalk |>
+  filter(verified, !is.na(vertlife_name)) |>
+  count(vertlife_name) |>
+  filter(n > 1)
+
+if (nrow(duplicate_vertlife) > 0) {
+  stop("multiple original species assigned to the same VertLife tip")
+}
+
+# automatically generate VertLife submission list
+submission <- crosswalk |>
+  filter(
+    verified,
+    !is.na(vertlife_name)
+  ) |>
+  pull(vertlife_name) |>
+  unique()
+
+write_lines(
+  submission,
+  paste(
+    out_dir,
+    "/vertlife_species_for_submission.txt",
+    sep = ""
+  )
+)
+
+cat("amphibian species ready for VertLife:",
+    length(submission), "\n")
+
+# ============================================================
+# AFTER DOWNLOADING VERTLIFE AMPHIBIAN TREES
+# ============================================================
+
+amph_trees <- read.tree(
+  paste(
+    repo_start_dir,
+    "/data/phylogeny/amphibia/trees/amph_shl_new_Posterior_7238.10000.trees",
+    sep = ""
+  )
+)
+
+# handle either one tree or multiple trees
+if (inherits(amph_trees, "phylo")) {
+  amph_trees <- structure(
+    list(amph_trees),
+    class = "multiPhylo"
+  )
+}
+
+# map VertLife names to original names
+name_map <- crosswalk |>
+  filter(
+    verified,
+    !is.na(vertlife_name)
+  ) |>
+  mutate(
+    vertlife_tip = gsub(" ", "_", vertlife_name),
+    original_tip = gsub(" ", "_", original_name)
+  ) |>
+  select(vertlife_tip, original_tip)
+
+# rename tips
+rename_tips <- function(tree, name_map) {
+  
+  idx <- match(
+    tree$tip.label,
+    name_map$vertlife_tip
+  )
+  
+  matched <- !is.na(idx)
+  
+  tree$tip.label[matched] <-
+    name_map$original_tip[idx[matched]]
+  
+  tree
+}
+
+amph_trees_renamed <- lapply(
+  amph_trees,
+  rename_tips,
+  name_map = name_map
+)
+
+class(amph_trees_renamed) <- "multiPhylo"
+
+# validate uniqueness of renamed tips
+stopifnot(
+  all(vapply(
+    amph_trees_renamed,
+    function(x) !anyDuplicated(x$tip.label),
+    logical(1)
+  ))
+)
+
+# verify all original species have been recovered
+expected_species <- name_map$original_tip
+
+tree_coverage <- tibble(
+  tree = seq_along(amph_trees_renamed),
+  n_tips = vapply(
+    amph_trees_renamed,
+    function(x) length(x$tip.label),
+    integer(1)
+  ),
+  n_expected_present = vapply(
+    amph_trees_renamed,
+    function(x) sum(expected_species %in% x$tip.label),
+    integer(1)
+  )
+)
+
+print(tree_coverage)
+
+# save renamed trees
+write.tree(
+  amph_trees_renamed,
+  file = paste(
+    out_dir,
+    "/vertlife_trees_renamed.tre",
+    sep = ""
+  )
+)
+
+saveRDS(
+  amph_trees_renamed,
+  file = paste(
+    out_dir,
+    "/vertlife_trees_renamed.rds",
+    sep = ""
+  )
+)
+
+
 ## trait values kept separate from occurrence data and not imputed
 ## ReptTraits and AmphiBIO are secondary compilations; amphibian
 ## morphology files retain measurements compiled from their cited literature
+Sys.setenv(AUS_USE_PHYLO_IMPUTED = "1")
+
 trait_output_dir <- Sys.getenv(
   "AUS_ISL_TRAIT_OUTPUT_DIR",
   unset = file.path(repo_start_dir, "out")
@@ -5534,11 +7009,18 @@ reptile_length_columns <- c(
   "Maximum female length (\"SVL\", mm)/straight carapace length for turtles (\"SCL\", mm)",
   "Maximum male length (\"SVL\", mm)/straight carapace length for turtles (\"SCL\", mm)"
 )
+if (!exists("numeric_trait", mode = "function")) {
+  numeric_trait <- function(x) {
+    x <- trimws(as.character(x))
+    x[x %in% c("", "NA", "N/A", "na", "No", "no")] <- NA_character_
+    suppressWarnings(as.numeric(x))
+  }
+}
 reptile_source$body_length_mm <- apply(
   reptile_source[, reptile_length_columns, drop = FALSE],
   1,
   function(x) {
-    x <- as.numeric(x)
+    x <- numeric_trait(x)
     if (all(is.na(x))) NA_real_ else max(x, na.rm = TRUE)
   }
 )
@@ -5547,19 +7029,130 @@ reptile_traits <- reptile_source |>
     scientific,
     log_body_mass = log(as.numeric(`Maximum body mass (g)`)),
     log_body_length = log(body_length_mm),
+    log_juvenile_length = log(as.numeric(
+      `Maximum juvenile length ("SVL", mm)/straight carapace length for turtles ("SCL", mm)`
+    )),
     diet = as.character(Diet),
     microhabitat = as.character(Microhabitat),
     habitat = as.character(`Habitat type`),
+    elevation_min = as.numeric(`Minimal elevation (m)`),
+    elevation_max = as.numeric(`Maximum elevation (m)`),
+    temperature_mean = as.numeric(`Mean Annual Temperature (°C)`),
+    temperature_seasonality = as.numeric(
+      `Temperature Seasonality (standard deviation*100)`
+    ),
+    precipitation_seasonality = as.numeric(
+      `Seasonality Precipitation (coefficient of variation × 100)`
+    ),
+    insular_endemic = as.character(`Insular/endemic (yes or no)`),
+    venomous = as.character(`Venomous (yes or no)`),
     activity_period = as.character(`Active time`),
     foraging_mode = as.character(`Foraging mode`),
+    dorsal_colour = as.character(`Dorsal colour`),
+    dorsal_pattern = as.character(`Dorsal pattern`),
+    pupil_shape = as.character(`Pupil Shape`),
+    fangs = as.character(Fangs),
+    log_longevity = log(as.numeric(`Maximum Longevity (years)`)),
     reproductive_mode = as.character(`Reproductive mode`),
+    sex_determining_mechanism = as.character(
+      `Sex-determining mechanism (GSD or TSD)`
+    ),
     log_clutch_size = log(as.numeric(
       `Mean number of offspring per litter or number of eggs per clutch`
     )),
+    log_clutch_min = log(as.numeric(`Smallest clutch size`)),
+    log_clutch_max = log(as.numeric(`Largest clutch size`)),
+    log_clutches_per_year = log(as.numeric(
+      `Number of litters or clutches produced per year`
+    )),
+    log_egg_length = log(numeric_trait(`Egg length (mm)`)),
+    log_egg_width = log(numeric_trait(`Egg width (mm)`)),
+    body_temperature_mean = as.numeric(`Mean Tb`),
+    body_temperature_min = as.numeric(`Minimum Tb`),
+    body_temperature_max = as.numeric(`Maximum Tb`),
     record_source,
     value_source
   ) |>
+  dplyr::mutate(
+    reproductive_oviparous = as.numeric(
+      grepl("ovip", tolower(reproductive_mode)) &
+        !grepl("ovoviv", tolower(reproductive_mode))
+    ),
+    reproductive_ovoviviparous = as.numeric(
+      grepl("ovoviv", tolower(reproductive_mode))
+    ),
+    reproductive_viviparous = as.numeric(
+      grepl("vivip", tolower(reproductive_mode)) &
+        !grepl("ovoviv", tolower(reproductive_mode))
+    )
+  ) |>
   dplyr::distinct(scientific, .keep_all = TRUE)
+
+tetrapod_traits_path <- Sys.getenv(
+  "AUS_TETRAPODTRAITS_PATH",
+  unset = file.path(repo_start_dir, "data", "traits",
+                     "TetrapodTraits_2.0.1.csv")
+)
+tetrapod_traits <- read_optional_trait_source(
+  tetrapod_traits_path,
+  "TetrapodTraits 2.0.1 (10.5281/zenodo.18926700)"
+)
+reptile_traits <- overlay_trait_source(
+  reptile_traits,
+  standardise_tetrapod_traits(tetrapod_traits)
+)
+
+reptile_tree <- if (exists("sq_trees_renamed", inherits = TRUE)) {
+  get("sq_trees_renamed", inherits = TRUE)
+} else {
+  read_phylogeny(
+    Sys.getenv(
+      "AUS_REPTILE_PHYLOGENY",
+      unset = file.path(repo_start_dir, "data", "phylogeny",
+                         "squamates_consensus.tre")
+    ),
+    "reptile"
+  )
+}
+reptile_imputations <- phylogenetic_impute_traits(
+  trait_data = reptile_traits,
+  tree = reptile_tree,
+  taxon = "reptiles",
+  continuous_traits = c(
+    "log_body_mass", "log_body_length", "log_juvenile_length",
+    "elevation_min", "elevation_max", "temperature_mean",
+    "temperature_seasonality", "precipitation_seasonality",
+    "log_longevity", "log_clutch_size", "log_clutch_min",
+    "log_clutch_max", "log_clutches_per_year", "log_egg_length",
+    "log_egg_width", "body_temperature_mean", "body_temperature_min",
+    "body_temperature_max"
+  ),
+  categorical_groups = list(reproductive_mode = c(
+    "reproductive_oviparous", "reproductive_ovoviviparous",
+    "reproductive_viviparous"
+  )),
+  output_dir = trait_output_dir,
+  output_prefix = "AUS_reptile",
+  n_imputations = 20
+)
+if (!is.null(reptile_imputations) &&
+    identical(Sys.getenv("AUS_USE_PHYLO_IMPUTED", "0"), "1")) {
+  imputed <- reptile_imputations[[1]]$traits
+  for (column in intersect(names(imputed), names(reptile_traits))) {
+    reptile_traits[[column]][match(imputed$scientific,
+                                   reptile_traits$scientific)] <- imputed[[column]]
+  }
+  mode_columns <- c("reproductive_oviparous",
+                    "reproductive_ovoviviparous",
+                    "reproductive_viviparous")
+  mode_labels <- c("oviparous", "ovoviviparous", "viviparous")
+  mode_index <- max.col(
+    as.matrix(imputed[, mode_columns, drop = FALSE]),
+    ties.method = "first"
+  )
+  mode_match <- match(imputed$scientific, reptile_traits$scientific)
+  reptile_traits$reproductive_mode[mode_match] <- mode_labels[mode_index]
+}
 
 reptile_island_species <- unique(ausisles.reptala.spp[, c("FID", "scientific")])
 reptile_core <- run_herp_trait_suite(
@@ -5582,7 +7175,30 @@ reptile_ecology <- run_herp_trait_suite(
   output_dir = trait_output_dir,
   output_prefix = "AUS_reptile_traits_ecology"
 )
+reptile_life_history <- run_herp_trait_suite(
+  taxon = "reptiles",
+  island_species = reptile_island_species,
+  trait_data = reptile_traits,
+  trait_columns = c("log_longevity", "log_clutch_min",
+                    "log_clutch_max", "log_clutches_per_year",
+                    "sex_determining_mechanism"),
+  trait_types = c("Q", "Q", "Q", "Q", "N"),
+  output_dir = trait_output_dir,
+  output_prefix = "AUS_reptile_traits_life_history"
+)
+reptile_environment <- run_herp_trait_suite(
+  taxon = "reptiles",
+  island_species = reptile_island_species,
+  trait_data = reptile_traits,
+  trait_columns = c("elevation_min", "elevation_max",
+                    "temperature_mean", "temperature_seasonality",
+                    "precipitation_seasonality"),
+  trait_types = rep("Q", 5),
+  output_dir = trait_output_dir,
+  output_prefix = "AUS_reptile_traits_environment"
+)
 
+# amphibians
 amphibian_trait_dir <- file.path(
   repo_start_dir, "data", "traits", "amphibians"
 )
@@ -5597,11 +7213,27 @@ amphibian_ecology <- amphibian_sources$ecological |>
     habitat_terrestrial = as.numeric(Ter),
     habitat_aquatic = as.numeric(Aqu),
     habitat_arboreal = as.numeric(Arb),
+    habitat_leaves = as.numeric(Leaves),
+    habitat_flowers = as.numeric(Flowers),
+    habitat_seeds = as.numeric(Seeds),
+    habitat_fruits = as.numeric(Fruits),
     diet_arthropods = as.numeric(Arthro),
     diet_vertebrates = as.numeric(Vert),
     activity_diurnal = as.numeric(Diu),
     activity_nocturnal = as.numeric(Noc),
     activity_crepuscular = as.numeric(Crepu),
+    season_wet_warm = as.numeric(Wet_warm),
+    season_wet_cold = as.numeric(Wet_cold),
+    season_dry_warm = as.numeric(Dry_warm),
+    season_dry_cold = as.numeric(Dry_cold),
+    age_maturity_min = as.numeric(Age_at_maturity_min_y),
+    age_maturity_max = as.numeric(Age_at_maturity_max_y),
+    longevity_max = as.numeric(Longevity_max_y),
+    litter_size_min = as.numeric(Litter_size_min_n),
+    litter_size_max = as.numeric(Litter_size_max_n),
+    reproductive_output = as.numeric(Reproductive_output_y),
+    offspring_size_min = as.numeric(Offspring_size_min_mm),
+    offspring_size_max = as.numeric(Offspring_size_max_mm),
     reproductive_direct = as.numeric(Dir),
     reproductive_larval = as.numeric(Lar),
     reproductive_viviparous = as.numeric(Viv),
@@ -5636,7 +7268,7 @@ amphibian_morphology <- amphibian_sources$morphology |>
       forelimb_mm / svl_mm,
       NA_real_
     )),
-    record_source = "Amphibian traits database (10.1111/geb.13656)",
+    record_source = "amphibian traits database (10.1111/geb.13656)",
     value_source = "measurements compiled from publications"
   )
 
@@ -5645,6 +7277,10 @@ amphibian_traits <- merge(
   amphibian_morphology,
   by = "scientific",
   all = TRUE
+)
+amphibian_traits <- overlay_trait_source(
+  amphibian_traits,
+  standardise_tetrapod_traits(tetrapod_traits)
 )
 amphibian_island_species <- unique(ausisles.amphala.spp[, c("FID", "scientific")])
 
@@ -5666,6 +7302,55 @@ write.csv(
   file.path(trait_output_dir, "AUS_herp_trait_provenance.csv"),
   row.names = FALSE
 )
+
+amphibian_tree <- if (exists("amph_trees_renamed", inherits = TRUE)) {
+  get("amph_trees_renamed", inherits = TRUE)
+} else {
+  read_phylogeny(
+    Sys.getenv(
+      "AUS_AMPHIBIAN_PHYLOGENY",
+      unset = file.path(repo_start_dir, "data", "phylogeny",
+                         "amphibians_consensus.tre")
+    ),
+    "amphibian"
+  )
+}
+amphibian_imputations <- phylogenetic_impute_traits(
+  trait_data = amphibian_traits,
+  tree = amphibian_tree,
+  taxon = "amphibians",
+  continuous_traits = c(
+    "log_body_mass", "log_body_size", "log_svl",
+    "hindlimb_relative", "forelimb_relative", "age_maturity_min",
+    "age_maturity_max", "longevity_max", "litter_size_min",
+    "litter_size_max", "reproductive_output", "offspring_size_min",
+    "offspring_size_max"
+  ),
+  binary_traits = c(
+    "habitat_fossorial", "habitat_terrestrial", "habitat_aquatic",
+    "habitat_arboreal", "habitat_leaves", "habitat_flowers",
+    "habitat_seeds", "habitat_fruits", "diet_arthropods",
+    "diet_vertebrates",
+    "activity_diurnal", "activity_nocturnal", "activity_crepuscular"
+    , "season_wet_warm", "season_wet_cold", "season_dry_warm",
+    "season_dry_cold"
+  ),
+  categorical_groups = list(reproductive_mode = c(
+    "reproductive_direct", "reproductive_larval",
+    "reproductive_viviparous"
+  )),
+  output_dir = trait_output_dir,
+  output_prefix = "AUS_amphibian",
+  n_imputations = 20
+)
+if (!is.null(amphibian_imputations) &&
+    identical(Sys.getenv("AUS_USE_PHYLO_IMPUTED", "0"), "1")) {
+  imputed <- amphibian_imputations[[1]]$traits
+  for (column in intersect(names(imputed), names(amphibian_traits))) {
+    amphibian_traits[[column]][match(imputed$scientific,
+                                     amphibian_traits$scientific)] <- imputed[[column]]
+  }
+}
 
 amphibian_core <- run_herp_trait_suite(
   taxon = "amphibians",
@@ -5704,6 +7389,40 @@ amphibian_morphology_suite <- run_herp_trait_suite(
   trait_types = c("Q", "Q", "Q"),
   output_dir = trait_output_dir,
   output_prefix = "AUS_amphibian_traits_morphology"
+)
+amphibian_svl_suite <- run_herp_trait_suite(
+  taxon = "amphibians",
+  island_species = amphibian_island_species,
+  trait_data = amphibian_traits,
+  trait_columns = "log_svl",
+  trait_types = "Q",
+  output_dir = trait_output_dir,
+  output_prefix = "AUS_amphibian_traits_svl",
+  min_species = 2
+)
+amphibian_life_history_suite <- run_herp_trait_suite(
+  taxon = "amphibians",
+  island_species = amphibian_island_species,
+  trait_data = amphibian_traits,
+  trait_columns = c("age_maturity_min", "age_maturity_max",
+                    "longevity_max", "litter_size_min",
+                    "litter_size_max", "reproductive_output",
+                    "offspring_size_min", "offspring_size_max"),
+  trait_types = rep("Q", 8),
+  output_dir = trait_output_dir,
+  output_prefix = "AUS_amphibian_traits_life_history"
+)
+amphibian_seasonal_ecology_suite <- run_herp_trait_suite(
+  taxon = "amphibians",
+  island_species = amphibian_island_species,
+  trait_data = amphibian_traits,
+  trait_columns = c("habitat_leaves", "habitat_flowers",
+                    "habitat_seeds", "habitat_fruits",
+                    "season_wet_warm", "season_wet_cold",
+                    "season_dry_warm", "season_dry_cold"),
+  trait_types = rep("F", 8),
+  output_dir = trait_output_dir,
+  output_prefix = "AUS_amphibian_traits_seasonal_ecology"
 )
 
 if (!is.null(reptile_core)) {
@@ -9679,6 +11398,7 @@ mam.tnest.Adiff.plot
 fit.mam.tnest.Adiff <- lm(lBJne.sc ~ labsarea_diff.sc, data=mam.turn.nest.AI3)
 summary(fit.mam.tnest.Adiff)
 
+
 ## reptiles and amphibians
 run_herp_area_difference_relationships <- function(suite, taxon, suite_name) {
   if (is.null(suite) || is.null(suite$presence) || is.null(suite$quality)) {
@@ -9686,10 +11406,25 @@ run_herp_area_difference_relationships <- function(suite, taxon, suite_name) {
   }
   coordinates <- suite$quality$details_fspaces$sp_pc_coord
   presence <- suite$presence
-  n_axes <- min(3, ncol(coordinates), min(rowSums(presence)) - 1)
-  if (n_axes < 1 || nrow(presence) < 2) {
-    warning("Insufficient functional data for ", taxon, " ", suite_name,
+  variable_axes <- apply(
+    coordinates,
+    2,
+    function(x) all(is.finite(x)) && is.finite(sd(x)) && sd(x) > 0
+  )
+  coordinates <- coordinates[, variable_axes, drop = FALSE]
+  n_axes <- min(3, ncol(coordinates))
+  if (n_axes < 2) {
+    warning("insufficient functional data for ", taxon, " ", suite_name,
             " area-difference relationships.")
+    return(NULL)
+  }
+  presence <- presence[rowSums(presence) > n_axes, , drop = FALSE]
+  if (nrow(presence) < 2) {
+    warning(
+      "Fewer than two islands contain more than ", n_axes,
+      " complete species for ", taxon, " ", suite_name,
+      " area-difference relationships."
+    )
     return(NULL)
   }
   axes <- paste0("PC", seq_len(n_axes))
@@ -9698,7 +11433,8 @@ run_herp_area_difference_relationships <- function(suite, taxon, suite_name) {
       sp_faxes_coord = coordinates[, axes, drop = FALSE],
       asb_sp_occ = presence,
       beta_family = "Jaccard",
-      details_returned = FALSE
+      details_returned = FALSE,
+      betapart_chullopt = list(conv1 = "QJ", conv2 = "QJ")
     ),
     error = function(err) {
       warning("Functional beta-diversity failed for ", taxon, " ",
@@ -9711,7 +11447,8 @@ run_herp_area_difference_relationships <- function(suite, taxon, suite_name) {
   }
 
   pairwise_matrix_to_data <- function(x, value_name) {
-    pairs <- which(upper.tri(x), arr.ind = TRUE)
+    x <- as.matrix(x)
+    pairs <- which(lower.tri(x), arr.ind = TRUE)
     data.frame(
       FID = as.integer(sub("^traits_", "", rownames(x)[pairs[, 1]])),
       TargetFID = as.integer(sub("^traits_", "", colnames(x)[pairs[, 2]])),
@@ -9735,24 +11472,50 @@ run_herp_area_difference_relationships <- function(suite, taxon, suite_name) {
   dat$lBJtu <- logit(dat$BJtu)
   dat$lBJne <- logit(dat$BJne)
   dat$labsarea_diff <- log10(abs(dat$area_1 - dat$area_2) / 1e6)
-  dat <- dat[is.finite(dat$lBJtu) & is.finite(dat$lBJne) &
-               is.finite(dat$labsarea_diff), , drop = FALSE]
-  if (nrow(dat) < 3) {
-    warning("Fewer than three usable pairs for ", taxon, " ", suite_name,
-            " area-difference relationships.")
-    return(NULL)
+  dat$usable_for_model <- is.finite(dat$lBJtu) &
+    is.finite(dat$lBJne) &
+    is.finite(dat$labsarea_diff)
+  prefix <- paste0("AUS_", taxon, "_", suite_name)
+  relationship_repo_dir <- Sys.getenv(
+    "AUS_ISL_REPO_DIR",
+    unset = repo_start_dir
+  )
+  if (!file.exists(file.path(relationship_repo_dir, "scripts",
+                              "islbiogeogrtraits.R"))) {
+    relationship_repo_dir <-
+      "/Users/brad0317/Documents/GitHub/AusIslBiogeogrTraits"
   }
-  dat$labsarea_diff.sc <- as.numeric(scale(dat$labsarea_diff))
-  dat$lBJtu.sc <- as.numeric(scale(dat$lBJtu))
-  dat$lBJne.sc <- as.numeric(scale(dat$lBJne))
+  relationship_output_dir <- file.path(relationship_repo_dir, "out")
+  dir.create(
+    relationship_output_dir,
+    recursive = TRUE,
+    showWarnings = FALSE
+  )
+  write.csv(
+    dat,
+    file.path(
+      relationship_output_dir,
+      paste0(prefix, "_turn_nest_AIdiffs.csv")
+    ),
+    row.names = FALSE
+  )
+  model_dat <- dat[dat$usable_for_model, , drop = FALSE]
+  if (nrow(model_dat) < 3) {
+    warning("Fewer than three usable pairs for ", taxon, " ", suite_name,
+            " area-difference relationships; raw pairwise results were exported.")
+    return(list(data = dat))
+  }
+  model_dat$labsarea_diff.sc <- as.numeric(scale(model_dat$labsarea_diff))
+  model_dat$lBJtu.sc <- as.numeric(scale(model_dat$lBJtu))
+  model_dat$lBJne.sc <- as.numeric(scale(model_dat$lBJne))
 
-  turnover_plot <- ggplot(dat, aes(labsarea_diff.sc, lBJtu.sc)) +
+  turnover_plot <- ggplot(model_dat, aes(labsarea_diff.sc, lBJtu.sc)) +
     geom_point() +
     geom_smooth(method = "lm", se = TRUE, colour = "blue") +
     xlab("scaled log10 absolute difference in island area") +
     ylab("scaled logit trait turnover") +
     theme_minimal()
-  nestedness_plot <- ggplot(dat, aes(labsarea_diff.sc, lBJne.sc)) +
+  nestedness_plot <- ggplot(model_dat, aes(labsarea_diff.sc, lBJne.sc)) +
     geom_point() +
     geom_smooth(method = "lm", se = TRUE, colour = "blue") +
     xlab("scaled log10 absolute difference in island area") +
@@ -9763,14 +11526,12 @@ run_herp_area_difference_relationships <- function(suite, taxon, suite_name) {
     print(nestedness_plot)
   }
 
-  prefix <- paste0(taxon, "_", suite_name)
-  write.csv(dat, paste0(prefix, "_turn_nest_AIdiffs.csv"), row.names = FALSE)
   list(
-    data = dat,
+    data = model_dat,
     turnover_plot = turnover_plot,
     nestedness_plot = nestedness_plot,
-    turnover_fit = lm(lBJtu.sc ~ labsarea_diff.sc, data = dat),
-    nestedness_fit = lm(lBJne.sc ~ labsarea_diff.sc, data = dat)
+    turnover_fit = lm(lBJtu.sc ~ labsarea_diff.sc, data = model_dat),
+    nestedness_fit = lm(lBJne.sc ~ labsarea_diff.sc, data = model_dat)
   )
 }
 
@@ -9802,6 +11563,57 @@ if (exists("amphibian_morphology_suite") &&
       amphibian_morphology_suite, "amphibians", "morphology"
     )
 }
+
+relationship_repo_dir <- Sys.getenv(
+  "AUS_ISL_REPO_DIR",
+  unset = repo_start_dir
+)
+if (!file.exists(file.path(relationship_repo_dir, "scripts",
+                            "islbiogeogrtraits.R"))) {
+  relationship_repo_dir <-
+    "/Users/brad0317/Documents/GitHub/AusIslBiogeogrTraits"
+}
+relationship_output_dir <- file.path(relationship_repo_dir, "out")
+dir.create(relationship_output_dir, recursive = TRUE, showWarnings = FALSE)
+herp_relationship_specs <- data.frame(
+  taxon = c("reptiles", "reptiles", "amphibians", "amphibians",
+            "amphibians"),
+  suite = c("core", "ecology", "core", "ecology", "morphology"),
+  object = c("reptile_core_area_relationships",
+             "reptile_ecology_area_relationships",
+             "amphibian_core_area_relationships",
+             "amphibian_ecology_area_relationships",
+             "amphibian_morphology_area_relationships"),
+  stringsAsFactors = FALSE
+)
+herp_relationship_status <- do.call(
+  rbind,
+  lapply(seq_len(nrow(herp_relationship_specs)), function(i) {
+    object <- herp_relationship_specs$object[i]
+    available <- exists(object, inherits = TRUE)
+    result <- if (available) get(object, inherits = TRUE) else NULL
+    data.frame(
+      taxon = herp_relationship_specs$taxon[i],
+      suite = herp_relationship_specs$suite[i],
+      object = object,
+      available = available,
+      exported = !is.null(result) && !is.null(result$data),
+      reason = if (!available) {
+        "suite was not created in the current R session"
+      } else if (is.null(result)) {
+        "functional beta-diversity was not estimable; see warning"
+      } else {
+        "exported"
+      },
+      stringsAsFactors = FALSE
+    )
+  })
+)
+write.csv(
+  herp_relationship_status,
+  file.path(relationship_output_dir, "AUS_herp_AIdiffs_status.csv"),
+  row.names = FALSE
+)
 
 
 ## turnover/nestedness distance between islands
@@ -10303,3 +12115,7 @@ species_beta_components_plot <- ggplot() +
   )
 
 species_beta_components_plot
+
+## save workspace
+setwd("~/Documents/Papers/Biogeography/Aus Isl traits/R images")
+save.image(file="AUS_Isl_traits.RData")
