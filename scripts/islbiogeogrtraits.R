@@ -5097,6 +5097,7 @@ summary(d2mmamfric.fit)
 ## export
 setwd("~/Documents/Papers/Biogeography/Aus Isl traits/out")
 write.csv(ausisles.mamala.traitIndices, file="AUSmamala_traitIndices.csv", row.names=FALSE)
+head(ausisles.mamala.traitIndices)
 
 ## functional richness
 FRIClinfit <- lm(lfric ~ larea, data=ausisles.mamala.traitIndices)
@@ -5541,7 +5542,7 @@ traits_summ <- mFD::sp.tr.summary(
 traits_summ$"tr_types" 
 traits_summ$"mod_list"
 
-# Summary of the assemblages * species dataframe:
+# summary of the assemblages * species dataframe:
 island_pres_mat <- island_pres_df
 row.names(island_pres_mat) <- island_pres_mat$FID
 island_pres_mat$FID <- NULL
@@ -5753,7 +5754,7 @@ write.csv(ausisles.avala.traitIndices, file="AUSavala_traitIndices.csv", row.nam
 FRIClinfit <- lm(lfric ~ larea, data=ausisles.avala.traitIndices)
 summary(FRIClinfit)
 FRIClinfit.slope <- FRIClinfit$coefficients[2]
-FRIClinfit.intercept <- FRIClinfit$coefficients[1]
+FRIClinfitl.intercept <- FRIClinfit$coefficients[1]
 FRIClinfit.slope # most frequent z = 0.2–0.4 https://www.pnas.org/doi/10.1073/pnas.0510605103
 FRIClinfit.slope.se <- summary(FRIClinfit)$coefficients[4]
 FRIClinfit.slope.se
@@ -7545,6 +7546,229 @@ amphibian_seasonal_ecology_suite <- run_herp_trait_suite(
   output_prefix = "AUS_amphibian_traits_seasonal_ecology"
 )
 
+export_herp_trait_indices <- function(suite, output_file) {
+  if (is.null(suite) || is.null(suite$indices)) {
+    return(NULL)
+  }
+  indices <- suite$indices
+  if (!"area_2" %in% names(indices)) {
+    indices <- merge(
+      indices,
+      ausisldatcorr,
+      by = "FID",
+      all.x = TRUE
+    )
+  }
+  if (!"area_2" %in% names(indices) && "area_2.x" %in% names(indices)) {
+    indices$area_2 <- indices$area_2.x
+  }
+  indices$larea <- log10(indices$area_2 / 1e6)
+  indices$lfric <- NA_real_
+  valid_fric <- is.finite(indices$fric) & indices$fric > 0
+  indices$lfric[valid_fric] <- log10(indices$fric[valid_fric])
+  indices$lSR <- NA_real_
+  valid_richness <- is.finite(indices$sp_richn) & indices$sp_richn > 0
+  indices$lSR[valid_richness] <- log10(indices$sp_richn[valid_richness])
+  write.csv(
+    indices,
+    file.path(trait_output_dir, output_file),
+    row.names = FALSE
+  )
+  indices
+}
+
+ausisles.reptala.traitIndices <- export_herp_trait_indices(
+  reptile_all,
+  "AUSreptala_traitIndices.csv"
+)
+ausisles.amphala.traitIndices <- export_herp_trait_indices(
+  amphibian_all,
+  "AUSamphala_traitIndices.csv"
+)
+
+write_herp_area_predictions <- function(indices, taxon_prefix) {
+  if (is.null(indices)) {
+    return(NULL)
+  }
+  sar_data <- indices[
+    is.finite(indices$larea) &
+      is.finite(indices$lSR),
+    ,
+    drop = FALSE
+  ]
+  fric_data <- indices[
+    is.finite(indices$larea) &
+      is.finite(indices$lfric),
+    ,
+    drop = FALSE
+  ]
+  if (nrow(sar_data) < 3 ||
+      length(unique(sar_data$larea)) < 2) {
+    warning("Insufficient SAR data for ", taxon_prefix, ".")
+    sar_sorted <- NULL
+  } else {
+    sar_fit <- lm(lSR ~ larea, data = sar_data)
+    sar_pred <- predict(
+      sar_fit,
+      newdata = data.frame(larea = sar_data$larea),
+      interval = "confidence",
+      level = 0.95
+    )
+    sar_sorted <- data.frame(
+      larea = sar_data$larea,
+      sar_pred
+    )
+    sar_sorted$sarpred <- 10^sar_sorted$fit
+    sar_sorted$sarpredlo <- 10^sar_sorted$lwr
+    sar_sorted$sarpredup <- 10^sar_sorted$upr
+    sar_sorted$areakm2 <- 10^sar_sorted$larea
+    sar_sorted <- sar_sorted[order(sar_sorted$areakm2), , drop = FALSE]
+    write.csv(
+      sar_sorted,
+      file.path(
+        trait_output_dir,
+        paste0("AUS_SARlinpred", taxon_prefix, ".csv")
+      ),
+      row.names = FALSE
+    )
+  }
+  if (nrow(fric_data) < 3 ||
+      length(unique(fric_data$larea)) < 2) {
+    warning("Insufficient functional-richness data for ", taxon_prefix, ".")
+    fric_sorted <- NULL
+  } else {
+    fric_fit <- lm(lfric ~ larea, data = fric_data)
+    fric_pred <- predict(
+      fric_fit,
+      newdata = data.frame(larea = fric_data$larea),
+      interval = "confidence",
+      level = 0.95
+    )
+    fric_sorted <- data.frame(
+      larea = fric_data$larea,
+      fric_pred
+    )
+    fric_sorted$fricpred <- 10^fric_sorted$fit
+    fric_sorted$fricpredlo <- 10^fric_sorted$lwr
+    fric_sorted$fricpredup <- 10^fric_sorted$upr
+    fric_sorted$areakm2 <- 10^fric_sorted$larea
+    fric_sorted <- fric_sorted[
+      order(fric_sorted$areakm2),
+      ,
+      drop = FALSE
+    ]
+    write.csv(
+      fric_sorted,
+      file.path(
+        trait_output_dir,
+        paste0("AUS_FRIClinpred", taxon_prefix, ".csv")
+      ),
+      row.names = FALSE
+    )
+  }
+  list(SARlinpred.sort = sar_sorted, FRIClinpred.sort = fric_sorted)
+}
+
+reptile_area_predictions <- write_herp_area_predictions(
+  ausisles.reptala.traitIndices,
+  "rept"
+)
+amphibian_area_predictions <- write_herp_area_predictions(
+  ausisles.amphala.traitIndices,
+  "amph"
+)
+if (!is.null(reptile_area_predictions)) {
+  reptile.SARlinpred.sort <- reptile_area_predictions$SARlinpred.sort
+  reptile.FRIClinpred.sort <- reptile_area_predictions$FRIClinpred.sort
+}
+if (!is.null(amphibian_area_predictions)) {
+  amphibian.SARlinpred.sort <- amphibian_area_predictions$SARlinpred.sort
+  amphibian.FRIClinpred.sort <- amphibian_area_predictions$FRIClinpred.sort
+}
+
+summarise_herp_sar_fricar <- function(indices, taxon_prefix) {
+  if (is.null(indices)) {
+    return(NULL)
+  }
+  fit_relationship <- function(response, response_name, scaled = FALSE) {
+    keep <- is.finite(indices$larea) & is.finite(indices[[response]])
+    model_data <- indices[keep, c("larea", response), drop = FALSE]
+    names(model_data) <- c("larea", "response")
+    if (scaled) {
+      model_data$larea <- as.numeric(scale(model_data$larea))
+      model_data$response <- as.numeric(scale(model_data$response))
+    }
+    if (nrow(model_data) < 3 ||
+        length(unique(model_data$larea)) < 2 ||
+        length(unique(model_data$response)) < 2) {
+      warning("Insufficient ", response_name, " data for ", taxon_prefix, ".")
+      return(NULL)
+    }
+    fit <- lm(response ~ larea, data = model_data)
+    coefficients <- summary(fit)$coefficients
+    data.frame(
+      taxon = taxon_prefix,
+      relationship = response_name,
+      scaling = if (scaled) "scaled" else "log10",
+      slope = coefficients["larea", "Estimate"],
+      slope_se = coefficients["larea", "Std. Error"],
+      intercept = coefficients["(Intercept)", "Estimate"],
+      intercept_se = coefficients["(Intercept)", "Std. Error"],
+      n = nrow(model_data),
+      stringsAsFactors = FALSE
+    )
+  }
+  statistics <- do.call(
+    rbind,
+    Filter(
+      Negate(is.null),
+      list(
+        fit_relationship("lSR", "SAR", scaled = FALSE),
+        fit_relationship("lfric", "FRICAR", scaled = FALSE),
+        fit_relationship("lSR", "SAR", scaled = TRUE),
+        fit_relationship("lfric", "FRICAR", scaled = TRUE)
+      )
+    )
+  )
+  if (is.null(statistics)) {
+    return(NULL)
+  }
+  write.csv(
+    statistics,
+    file.path(
+      trait_output_dir,
+      paste0("AUS_", taxon_prefix, "_SAR_FRICAR_statistics.csv")
+    ),
+    row.names = FALSE
+  )
+  statistics
+}
+
+reptile.SAR_FRICAR_statistics <- summarise_herp_sar_fricar(
+  ausisles.reptala.traitIndices,
+  "reptiles"
+)
+amphibian.SAR_FRICAR_statistics <- summarise_herp_sar_fricar(
+  ausisles.amphala.traitIndices,
+  "amphibians"
+)
+herp_statistics <- Filter(
+  Negate(is.null),
+  list(reptile.SAR_FRICAR_statistics,
+       amphibian.SAR_FRICAR_statistics)
+)
+if (length(herp_statistics) > 0) {
+  herp.SAR_FRICAR_statistics <- do.call(rbind, herp_statistics)
+  write.csv(
+    herp.SAR_FRICAR_statistics,
+    file.path(
+      trait_output_dir,
+      "AUS_herp_SAR_FRICAR_statistics.csv"
+    ),
+    row.names = FALSE
+  )
+}
+
 if (!is.null(reptile_core)) {
   reptile_fd_richness_null <- richness_constrained_fd_null(
     sp_coords = reptile_core$quality$details_fspaces$sp_pc_coord,
@@ -7568,6 +7792,87 @@ if (!is.null(amphibian_core)) {
     axes = "PC1"
   )
 }
+
+# SAR
+# reptiles
+## power-law values
+colnames(ausisles.reptala.traitIndices)
+SARlinfit_rep <- lm(lSR ~ larea, data=ausisles.reptala.traitIndices)
+summary(SARlinfit_rep)
+SARlinfit_rep.slope <- SARlinfit_rep$coefficients[2]
+SARlinfit_rep.intercept <- SARlinfit_rep$coefficients[1]
+SARlinfit_rep.slope # most frequent z = 0.2–0.4 https://www.pnas.org/doi/10.1073/pnas.0510605103
+SARlinfit_rep.slope.se <- summary(SARlinfit_rep)$coefficients[4]
+SARlinfit_rep.slope.se
+SARlinfit_rep.intercept
+10^SARlinfit_rep.intercept
+
+# amphibians
+## power-law values
+colnames(ausisles.amphala.traitIndices)
+SARlinfit_amph <- lm(lSR ~ larea, data=ausisles.amphala.traitIndices)
+summary(SARlinfit_amph)
+SARlinfit_amph.slope <- SARlinfit_amph$coefficients[2]
+SARlinfit_amph.intercept <- SARlinfit_amph$coefficients[1]
+SARlinfit_amph.slope # most frequent z = 0.2–0.4 https://www.pnas.org/doi/10.1073/pnas.0510605103
+SARlinfit_amph.slope.se <- summary(SARlinfit_amph)$coefficients[4]
+SARlinfit_amph.slope.se
+SARlinfit_amph.intercept
+10^SARlinfit_amph.intercept
+
+## functional richness
+# reptiles
+colnames(ausisles.reptala.traitIndices)
+FRIClinfit_rep <- lm(lfric ~ larea, data=ausisles.reptala.traitIndices)
+summary(FRIClinfit_rep)
+FRIClinfit_rep.slope <- FRIClinfit_rep$coefficients[2]
+FRIClinfit_rep.intercept <- FRIClinfit_rep$coefficients[1]
+FRIClinfit_rep.slope # most frequent z = 0.2–0.4 https://www.pnas.org/doi/10.1073/pnas.0510605103
+FRIClinfit_rep.slope.se <- summary(FRIClinfit_rep)$coefficients[4]
+FRIClinfit_rep.slope.se
+FRIClinfit_rep.intercept
+10^FRIClinfit_rep.intercept
+
+# amphibians
+colnames(ausisles.amphala.traitIndices)
+FRIClinfit_amph <- lm(lfric ~ larea, data=ausisles.amphala.traitIndices)
+summary(FRIClinfit_amph)
+FRIClinfit_amph.slope <- FRIClinfit_amph$coefficients[2]
+FRIClinfit_amph.intercept <- FRIClinfit_amph$coefficients[1]
+FRIClinfit_amph.slope # most frequent z = 0.2–0.4 https://www.pnas.org/doi/10.1073/pnas.0510605103
+FRIClinfit_amph.slope.se <- summary(FRIClinfit_amph)$coefficients[4]
+FRIClinfit_amph.slope.se
+FRIClinfit_amph.intercept
+10^FRIClinfit_amph.intercept
+
+
+## scale to compare slopes
+# reptiles
+head(ausisles.reptala.traitIndices)
+ausisles.reptala.traitIndices$lSR.sc <- scale(ausisles.reptala.traitIndices$lSR, center = TRUE, scale = TRUE)
+ausisles.reptala.traitIndices$lfric.sc <- scale(logit(ausisles.reptala.traitIndices$fric), center = TRUE, scale = TRUE)
+SARlinfit_rep.sc <- lm(lSR.sc ~ log10(area_2/1e6), data=ausisles.reptala.traitIndices)
+summary(SARlinfit_rep.sc)
+FRIClinfit_rep.sc <- lm(lfric.sc ~ log10(area_2/1e6), data=ausisles.reptala.traitIndices)
+summary(FRIClinfit_rep.sc)
+
+plot(log10(ausisles.reptala.traitIndices$area_2/1e6), ausisles.reptala.traitIndices$lfric.sc, 
+     xlab="island area (km2)", ylab="scaled logit functional richness", cex=0.8, col="green")
+abline(FRIClinfit_rep.sc, col="darkgreen", lwd=2, lty=2)
+
+# amphibians
+head(ausisles.amphala.traitIndices)
+ausisles.amphala.traitIndices$lSR.sc <- scale(ausisles.amphala.traitIndices$lSR, center = TRUE, scale = TRUE)
+ausisles.amphala.traitIndices$lfric.sc <- scale(logit(ausisles.amphala.traitIndices$fric), center = TRUE, scale = TRUE)
+SARlinfit_amph.sc <- lm(lSR.sc ~ log10(area_2/1e6), data=ausisles.amphala.traitIndices)
+summary(SARlinfit_amph.sc)
+FRIClinfit_amph.sc <- lm(lfric.sc ~ log10(area_2/1e6), data=ausisles.amphala.traitIndices)
+summary(FRIClinfit_amph.sc)
+
+plot(log10(ausisles.amphala.traitIndices$area_2/1e6), ausisles.amphala.traitIndices$lfric.sc, 
+     xlab="island area (km2)", ylab="scaled logit functional richness", cex=0.8, col="brown")
+abline(FRIClinfit_amph.sc, col="black", lwd=2, lty=2)
+
 
 
 ## save workspace
@@ -11739,8 +12044,8 @@ run_herp_area_difference_relationships <- function(
   )
   model_dat <- dat[dat$usable_for_model, , drop = FALSE]
   if (nrow(model_dat) < 3) {
-    warning("Fewer than three usable pairs for ", taxon, " ", suite_name,
-            " area-difference relationships; raw pairwise results were exported.")
+    warning("< 3 usable pairs for ", taxon, " ", suite_name,
+            " area-difference relationships; raw pairwise results exported")
     return(list(data = dat))
   }
   model_dat$labsarea_diff.sc <- as.numeric(scale(model_dat$labsarea_diff))
@@ -11835,15 +12140,102 @@ write.csv(
   row.names = FALSE
 )
 
+# averaged combined-trait turnover and nestedness versus absolute island-area
+# difference, matching the corresponding bird and mammal analyses above.
+if (exists("reptile_all_area_relationships") &&
+    !is.null(reptile_all_area_relationships$data)) {
+  reptile.turn.nest.AIdiff <-
+    reptile_all_area_relationships$data
+  reptile.turn.nest.AIdiff$labsarea_diff.sc <-
+    as.numeric(scale(reptile.turn.nest.AIdiff$labsarea_diff))
+  reptile.turn.nest.AIdiff$lBJtu.sc <-
+    as.numeric(scale(reptile.turn.nest.AIdiff$lBJtu))
+  reptile.turn.nest.AIdiff$lBJne.sc <-
+    as.numeric(scale(reptile.turn.nest.AIdiff$lBJne))
+
+  reptile.tturn.Adiff.plot <-
+    ggplot(reptile.turn.nest.AIdiff,
+           aes(x = labsarea_diff.sc, y = lBJtu.sc)) +
+    geom_point(col="green") +
+    geom_smooth(method = "lm", se = TRUE, colour = "black") +
+    xlab("scaled log10 absolute difference in island area") +
+    ylab("scaled logit trait turnover") +
+    ggtitle("reptiles") +
+    theme_minimal()
+  reptile.tnest.Adiff.plot <-
+    ggplot(reptile.turn.nest.AIdiff,
+           aes(x = labsarea_diff.sc, y = lBJne.sc)) +
+    geom_point(col="green") +
+    geom_smooth(method = "lm", se = TRUE, colour = "black") +
+    xlab("scaled log10 absolute difference in island area") +
+    ylab("scaled logit trait nestedness") +
+    ggtitle("reptiles") +
+    theme_minimal()
+  fit.reptile.tturn.Adiff <-
+    lm(lBJtu.sc ~ labsarea_diff.sc, data = reptile.turn.nest.AIdiff)
+  fit.reptile.tnest.Adiff <-
+    lm(lBJne.sc ~ labsarea_diff.sc, data = reptile.turn.nest.AIdiff)
+  if (interactive()) {
+    print(reptile.tturn.Adiff.plot)
+    print(reptile.tnest.Adiff.plot)
+    print(summary(fit.reptile.tturn.Adiff))
+    print(summary(fit.reptile.tnest.Adiff))
+  }
+}
+
+if (exists("amphibian_all_area_relationships") &&
+    !is.null(amphibian_all_area_relationships$data)) {
+  amphibian.turn.nest.AIdiff <-
+    amphibian_all_area_relationships$data
+  amphibian.turn.nest.AIdiff$labsarea_diff.sc <-
+    as.numeric(scale(amphibian.turn.nest.AIdiff$labsarea_diff))
+  amphibian.turn.nest.AIdiff$lBJtu.sc <-
+    as.numeric(scale(amphibian.turn.nest.AIdiff$lBJtu))
+  amphibian.turn.nest.AIdiff$lBJne.sc <-
+    as.numeric(scale(amphibian.turn.nest.AIdiff$lBJne))
+
+  amphibian.tturn.Adiff.plot <-
+    ggplot(amphibian.turn.nest.AIdiff,
+           aes(x = labsarea_diff.sc, y = lBJtu.sc)) +
+    geom_point(col="brown") +
+    geom_smooth(method = "lm", se = TRUE, colour = "black") +
+    xlab("scaled log10 absolute difference in island area") +
+    ylab("scaled logit trait turnover") +
+    ggtitle("amphibians") +
+    theme_minimal()
+  amphibian.tnest.Adiff.plot <-
+    ggplot(amphibian.turn.nest.AIdiff,
+           aes(x = labsarea_diff.sc, y = lBJne.sc)) +
+    geom_point(col="brown") +
+    geom_smooth(method = "lm", se = TRUE, colour = "black") +
+    xlab("scaled log10 absolute difference in island area") +
+    ylab("scaled logit trait nestedness") +
+    ggtitle("amphibians") +
+    theme_minimal()
+  fit.amphibian.tturn.Adiff <-
+    lm(lBJtu.sc ~ labsarea_diff.sc, data = amphibian.turn.nest.AIdiff)
+  fit.amphibian.tnest.Adiff <-
+    lm(lBJne.sc ~ labsarea_diff.sc, data = amphibian.turn.nest.AIdiff)
+  if (interactive()) {
+    print(amphibian.tturn.Adiff.plot)
+    print(amphibian.tnest.Adiff.plot)
+    print(summary(fit.amphibian.tturn.Adiff))
+    print(summary(fit.amphibian.tnest.Adiff))
+  }
+}
+
 
 ## turnover/nestedness distance between islands
 # birds
 setwd("~/Documents/Papers/Biogeography/Aus Isl traits/out")
 av.turn.dist.imp <- read.csv("av_turnover_dist.csv", header=T)
 
+write.csv(av.turn.dist.imp, file.path(
+  relationship_output_dir, "AUS_birds_turn_dist.csv"), row.names = FALSE)
+
 av.turn.dist.plot <- ggplot(av.turn.dist.imp, aes(x=distkm, y=logit(BJtu))) +
-  geom_point() +
-  geom_smooth(method="lm", se=T, color="blue") +
+  geom_point(col="red") +
+  geom_smooth(method="lm", se=T, color="black") +
   #geom_smooth(method="gam", se=T, color="red") +
   #scale_x_log10() +
   xlab("straight-line distance between islands (km)") +
@@ -11859,9 +12251,12 @@ summary(av.turn.dist.fit)
 setwd("~/Documents/Papers/Biogeography/Aus Isl traits/out")
 av.nest.dist.imp <- read.csv("av_nestedness_dist.csv", header=T)
 
+write.csv(av.nest.dist.imp, file.path(
+  relationship_output_dir, "AUS_birds_nest_dist.csv"), row.names = FALSE)
+
 av.nest.dist.plot <- ggplot(av.nest.dist.imp, aes(x=distkm, y=logit(BJne))) +
-  geom_point() +
-  geom_smooth(method="lm", se=T, color="blue") +
+  geom_point(col="red") +
+  geom_smooth(method="lm", se=T, color="black") +
   #geom_smooth(method="gam", se=T, color="red") +
   #scale_x_log10() +
   xlab("straight-line distance between islands (km)") +
@@ -11879,9 +12274,12 @@ setwd("~/Documents/Papers/Biogeography/Aus Isl traits/out")
 mam.turn.dist.imp <- read.csv("mam_turnover_dist.csv", header=T)
 head(mam.turn.dist.imp)
 
+write.csv(mam.turn.dist.imp, file.path(
+  relationship_output_dir, "AUS_mammals_turn_dist.csv"), row.names = FALSE)
+
 mam.turn.dist.plot <- ggplot(mam.turn.dist.imp, aes(x=distkm, y=logit(BJtu))) +
-  geom_point() +
-  geom_smooth(method="lm", se=T, color="blue") +
+  geom_point(col="blue") +
+  geom_smooth(method="lm", se=T, color="black") +
   #geom_smooth(method="gam", se=T, color="red") +
   #scale_x_log10() +
   xlab("straight-line distance between islands (km)") +
@@ -11897,9 +12295,12 @@ setwd("~/Documents/Papers/Biogeography/Aus Isl traits/out")
 mam.nest.dist.imp <- read.csv("mam_nestedness_dist.csv", header=T)
 head(mam.nest.dist.imp)
 
+write.csv(mam.nest.dist.imp, file.path(
+  relationship_output_dir, "AUS_mammals_nest_dist.csv"), row.names = FALSE)
+
 mam.nest.dist.plot <- ggplot(mam.nest.dist.imp, aes(x=distkm, y=logit(BJne))) +
-  geom_point() +
-  geom_smooth(method="lm", se=T, color="blue") +
+  geom_point(col="blue") +
+  geom_smooth(method="lm", se=T, color="black") +
   #geom_smooth(method="gam", se=T, color="red") +
   #scale_x_log10() +
   xlab("straight-line distance between islands (km)") +
@@ -11910,6 +12311,157 @@ mam.nest.dist.plot
 mam.nest.dist.imp$distkm.sc <- scale(mam.nest.dist.imp$distkm, center=T, scale=T)
 mam.nest.dist.fit <- lm(lBJne.sc ~ distkm.sc, data=mam.nest.dist.imp)
 summary(mam.nest.dist.fit)
+
+# averaged combined-trait turnover and nestedness versus straight-line
+# distance between island pairs.
+herp_distance_relationship_data <- function(relationships, taxon) {
+  if (is.null(relationships) || is.null(relationships$data)) {
+    return(NULL)
+  }
+  dat <- relationships$data
+  pair_distance <- if (exists("isldistbtw", inherits = TRUE)) {
+    get("isldistbtw", inherits = TRUE)
+  } else {
+    distance_path <- file.path(
+      relationship_repo_dir, "out", "ausislands_centroid_distMat.csv"
+    )
+    if (!file.exists(distance_path)) {
+      warning("Centroid-distance table is unavailable for ", taxon, ".")
+      return(NULL)
+    }
+    read.csv(distance_path, stringsAsFactors = FALSE)
+  }
+  if (all(c("InputID", "TargetID", "Distance") %in% names(pair_distance))) {
+    pair_distance <- pair_distance[, c("InputID", "TargetID", "Distance")]
+    names(pair_distance) <- c("FID", "TargetFID", "distance")
+  } else if (all(c("FID", "FID_2", "distance") %in% names(pair_distance))) {
+    pair_distance <- pair_distance[, c("FID", "FID_2", "distance")]
+    names(pair_distance) <- c("FID", "TargetFID", "distance")
+  } else {
+    warning("Centroid-distance table has unexpected columns for ", taxon, ".")
+    return(NULL)
+  }
+  dat$FID <- as.integer(dat$FID)
+  dat$TargetFID <- as.integer(dat$TargetFID)
+  pair_distance$FID <- as.integer(pair_distance$FID)
+  pair_distance$TargetFID <- as.integer(pair_distance$TargetFID)
+  direct_key <- paste(dat$FID, dat$TargetFID, sep = "_")
+  reverse_key <- paste(dat$TargetFID, dat$FID, sep = "_")
+  distance_keys <- paste(
+    pair_distance$FID, pair_distance$TargetFID, sep = "_"
+  )
+  reverse_distance_keys <- paste(
+    pair_distance$TargetFID, pair_distance$FID, sep = "_"
+  )
+  dat$distance <- pair_distance$distance[
+    match(direct_key, distance_keys)
+  ]
+  missing_distance <- !is.finite(dat$distance)
+  dat$distance[missing_distance] <- pair_distance$distance[
+    match(reverse_key[missing_distance], reverse_distance_keys)
+  ]
+  dat$distkm <- dat$distance / 1000
+  dat <- dat[is.finite(dat$distkm) &
+             is.finite(dat$lBJtu) &
+             is.finite(dat$lBJne), , drop = FALSE]
+  if (nrow(dat) < 3) {
+    warning("Fewer than three usable distance pairs for ", taxon, ".")
+    return(NULL)
+  }
+  write.csv(
+    dat,
+    file.path(
+      relationship_output_dir,
+      paste0("AUS_", taxon, "_all_turn_nest_dist.csv")
+    ),
+    row.names = FALSE
+  )
+  dat
+}
+
+reptile.turn.dist.imp <- herp_distance_relationship_data(
+  reptile_all_area_relationships,
+  "reptiles"
+)
+write.csv(reptile.turn.dist.imp, file.path(
+  relationship_output_dir, "AUS_reptiles_all_turn_nest_dist.csv"), row.names = FALSE)
+
+if (!is.null(reptile.turn.dist.imp)) {
+  reptile.turn.dist.imp$distkm.sc <-
+    as.numeric(scale(reptile.turn.dist.imp$distkm))
+  reptile.turn.dist.imp$lBJtu.sc <-
+    as.numeric(scale(reptile.turn.dist.imp$lBJtu))
+  reptile.turn.dist.imp$lBJne.sc <-
+    as.numeric(scale(reptile.turn.dist.imp$lBJne))
+  reptile.turn.dist.plot <-
+    ggplot(reptile.turn.dist.imp, aes(x = distkm, y = lBJtu)) +
+    geom_point(col="green") +
+    geom_smooth(method = "lm", se = TRUE, colour = "blue") +
+    xlab("straight-line distance between islands (km)") +
+    ylab("logit trait Jaccard turnover") +
+    ggtitle("reptiles") +
+    theme_minimal()
+  reptile.nest.dist.plot <-
+    ggplot(reptile.turn.dist.imp, aes(x = distkm, y = lBJne)) +
+    geom_point(col="green") +
+    geom_smooth(method = "lm", se = TRUE, colour = "blue") +
+    xlab("straight-line distance between islands (km)") +
+    ylab("logit trait Jaccard nestedness") +
+    ggtitle("reptiles") +
+    theme_minimal()
+  reptile.turn.dist.fit <-
+    lm(lBJtu.sc ~ distkm.sc, data = reptile.turn.dist.imp)
+  reptile.nest.dist.fit <-
+    lm(lBJne.sc ~ distkm.sc, data = reptile.turn.dist.imp)
+  if (interactive()) {
+    print(reptile.turn.dist.plot)
+    print(reptile.nest.dist.plot)
+    print(summary(reptile.turn.dist.fit))
+    print(summary(reptile.nest.dist.fit))
+  }
+}
+
+amphibian.turn.dist.imp <- herp_distance_relationship_data(
+  amphibian_all_area_relationships,
+  "amphibians"
+)
+write.csv(amphibian.turn.dist.imp, file.path(
+  relationship_output_dir, "AUS_amphibians_all_turn_nest_dist.csv"), row.names = FALSE)
+
+if (!is.null(amphibian.turn.dist.imp)) {
+  amphibian.turn.dist.imp$distkm.sc <-
+    as.numeric(scale(amphibian.turn.dist.imp$distkm))
+  amphibian.turn.dist.imp$lBJtu.sc <-
+    as.numeric(scale(amphibian.turn.dist.imp$lBJtu))
+  amphibian.turn.dist.imp$lBJne.sc <-
+    as.numeric(scale(amphibian.turn.dist.imp$lBJne))
+  amphibian.turn.dist.plot <-
+    ggplot(amphibian.turn.dist.imp, aes(x = distkm, y = lBJtu)) +
+    geom_point(col="brown") +
+    geom_smooth(method = "lm", se = TRUE, colour = "blue") +
+    xlab("straight-line distance between islands (km)") +
+    ylab("logit trait Jaccard turnover") +
+    ggtitle("amphibians") +
+    theme_minimal()
+  amphibian.nest.dist.plot <-
+    ggplot(amphibian.turn.dist.imp, aes(x = distkm, y = lBJne)) +
+    geom_point(col="brown") +
+    geom_smooth(method = "lm", se = TRUE, colour = "blue") +
+    xlab("straight-line distance between islands (km)") +
+    ylab("logit trait Jaccard nestedness") +
+    ggtitle("amphibians") +
+    theme_minimal()
+  amphibian.turn.dist.fit <-
+    lm(lBJtu.sc ~ distkm.sc, data = amphibian.turn.dist.imp)
+  amphibian.nest.dist.fit <-
+    lm(lBJne.sc ~ distkm.sc, data = amphibian.turn.dist.imp)
+  if (interactive()) {
+    print(amphibian.turn.dist.plot)
+    print(amphibian.nest.dist.plot)
+    print(summary(amphibian.turn.dist.fit))
+    print(summary(amphibian.nest.dist.fit))
+  }
+}
 
 
 ## merge LL with AusIslalaNoZero.NoDups.csv
